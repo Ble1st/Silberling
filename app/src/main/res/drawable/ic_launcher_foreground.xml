@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Stilisierte Silberscheibe: Ring in zwei Grautönen mit hellem Glanzpunkt und dunklem
+     Mittelloch, bleibt im sicheren 66dp-Bereich des 108dp-Adaptive-Icon-Rasters. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#D5DCE6" android:pathData="M54,54 m-33,0 a33,33 0 1,0 66,0 a33,33 0 1,0 -66,0 z" />
+    <path android:fillColor="#A9C3D6" android:pathData="M54,54 m-24,0 a24,24 0 1,0 48,0 a24,24 0 1,0 -48,0 z" />
+    <path android:fillColor="#1A1D1F" android:pathData="M54,54 m-8,0 a8,8 0 1,0 16,0 a8,8 0 1,0 -16,0 z" />
+    <path android:fillColor="#F4F6F8" android:fillAlpha="0.85" android:pathData="M38,29 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0 z" />
+</vector>

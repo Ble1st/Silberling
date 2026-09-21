@@ -1,0 +1,8 @@
+[workspace]
+resolver = "3"
+members = ["silberling-core"]
+
+[profile.release]
+# Zeilentabellen bleiben drin, damit Panic-Backtraces auf dem Gerät Datei:Zeile zeigen.
+debug = "line-tables-only"
+panic = "unwind"

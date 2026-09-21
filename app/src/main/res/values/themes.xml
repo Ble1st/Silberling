@@ -1,0 +1,8 @@
+<resources>
+    <!-- Reines Fenster-/Statusleisten-Theme für die Zeit, bevor Compose zeichnet – die eigentliche
+         UI läuft komplett über Compose Material 3 (siehe ui/theme/Theme.kt). -->
+    <style name="Theme.Silberling" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/surface_light</item>
+        <item name="android:statusBarColor">@color/surface_light</item>
+    </style>
+</resources>

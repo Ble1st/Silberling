@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- USB Mass Storage (class 8). Android matches this against the device class *and* every
+     interface class, so composite USB-DVD bridges (device class 0) match too. -->
+<resources>
+    <usb-device class="8" />
+</resources>

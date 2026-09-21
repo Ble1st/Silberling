@@ -1,0 +1,90 @@
+package de.ble1st.silberling
+
+/** JNI surface of `rust/silberling-core` (see `jni_api.rs`). */
+object NativeBridge {
+    val loadError: Throwable? = try {
+        System.loadLibrary("silberling_core")
+        null
+    } catch (t: Throwable) {
+        t
+    }
+
+    val isLoaded: Boolean get() = loadError == null
+
+    /** Opens the session log file and installs panic/signal/stdio capture. Returns the file path. */
+    @JvmStatic external fun nativeInit(logDir: String, sessionId: String, minLevel: Int): String?
+
+    @JvmStatic external fun nativeLog(level: Int, module: String, thread: String, tid: Int, message: String)
+
+    @JvmStatic external fun nativeSetLevel(level: Int)
+
+    @JvmStatic external fun nativeGetLevel(): Int
+
+    @JvmStatic external fun nativeFlush()
+
+    @JvmStatic external fun nativeCurrentLogFile(): String?
+
+    @JvmStatic external fun nativeVersion(): String
+
+    // --- Drive (see jni_drive.rs). All return a JSON envelope {"ok":…,"value"|"error":…}. ---
+
+    /** Takes the usbfs fd of an open connection with the Bulk-Only interface already claimed. */
+    @JvmStatic external fun nativeDriveOpen(
+        fd: Int,
+        interfaceNumber: Int,
+        endpointIn: Int,
+        endpointOut: Int,
+        maxPacketIn: Int,
+        maxPacketOut: Int,
+        label: String,
+    ): String?
+
+    /** Blocks until a running command on this drive has finished. */
+    @JvmStatic external fun nativeDriveClose(handle: Long)
+
+    @JvmStatic external fun nativeDriveIdentify(handle: Long): String?
+
+    @JvmStatic external fun nativeDriveStatus(handle: Long): String?
+
+    @JvmStatic external fun nativeDriveEject(handle: Long): String?
+
+    @JvmStatic external fun nativeDriveLoad(handle: Long): String?
+
+    @JvmStatic external fun nativeDriveDiagnose(handle: Long): String?
+
+    @JvmStatic external fun nativeDriveUsbReset(handle: Long): String?
+
+    /** UDF + VIDEO_TS listing of the inserted disc (DiscListing JSON). */
+    @JvmStatic external fun nativeDriveListing(handle: Long): String?
+
+    /** Throughput / encryption read test ({regions, stats}). */
+    @JvmStatic external fun nativeDriveReadTest(handle: Long): String?
+
+    // --- ISO image source (see jni_iso.rs). The fd is detached and owned by Rust afterwards. ---
+
+    @JvmStatic external fun nativeIsoOpen(fd: Int, label: String): String?
+
+    @JvmStatic external fun nativeIsoClose(handle: Long)
+
+    @JvmStatic external fun nativeIsoListing(handle: Long): String?
+
+    @JvmStatic external fun nativeIsoReadTest(handle: Long): String?
+
+    // --- Playback stream (see jni_stream.rs): the disc as a seekable byte stream for libVLC. ---
+
+    /** Prepares the inserted disc (listing, CSS keys) → {handle, size, title, css}. Slow (seconds). */
+    @JvmStatic external fun nativeStreamOpenDrive(driveHandle: Long): String?
+
+    @JvmStatic external fun nativeStreamOpenIso(isoHandle: Long): String?
+
+    /** Fills [buf] from byte [offset]; returns bytes read (0 = end) or -errno. Hot path, no JSON. */
+    @JvmStatic external fun nativeStreamRead(handle: Long, offset: Long, size: Int, buf: ByteArray): Int
+
+    @JvmStatic external fun nativeStreamStats(handle: Long): String?
+
+    @JvmStatic external fun nativeStreamClose(handle: Long)
+
+    @JvmStatic external fun nativeTestPanic()
+
+    @JvmStatic external fun nativeTestSegfault()
+}

@@ -1,0 +1,18 @@
+[submodule "referenz/dvdauthor"]
+	path = referenz/dvdauthor
+	url = https://github.com/ldo/dvdauthor.git
+[submodule "referenz/libaums"]
+	path = referenz/libaums
+	url = https://github.com/magnusja/libaums.git
+[submodule "referenz/libdvdcss"]
+	path = referenz/libdvdcss
+	url = https://code.videolan.org/videolan/libdvdcss.git
+[submodule "referenz/libdvdnav"]
+	path = referenz/libdvdnav
+	url = https://code.videolan.org/videolan/libdvdnav.git
+[submodule "referenz/libdvdread"]
+	path = referenz/libdvdread
+	url = https://code.videolan.org/videolan/libdvdread.git
+[submodule "referenz/libisoburn"]
+	path = referenz/libisoburn
+	url = https://dev.lovelyhq.com/libburnia/libisoburn.git

@@ -1,0 +1,191 @@
+import java.util.Properties
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
+
+val silberlingNdkVersion = "28.2.13676358"
+val silberlingMinSdk = 26
+val rustAbis = listOf("arm64-v8a", "x86_64")
+
+/** Builds `rust/` with cargo-ndk into a jniLibs-shaped directory that AGP packages as-is. */
+abstract class CargoNdkTask : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val rustSources: ConfigurableFileCollection
+
+    @get:Internal
+    abstract val rustDir: DirectoryProperty
+
+    @get:Input
+    abstract val abis: ListProperty<String>
+
+    @get:Input
+    abstract val minApi: Property<Int>
+
+    @get:Input
+    abstract val ndkDir: Property<String>
+
+    @get:Input
+    abstract val cargoExecutable: Property<String>
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @get:Inject
+    abstract val execOperations: ExecOperations
+
+    @TaskAction
+    fun build() {
+        val out = outputDir.get().asFile
+        out.deleteRecursively()
+        out.mkdirs()
+        val cargo = cargoExecutable.get()
+        execOperations.exec {
+            workingDir = rustDir.get().asFile
+            environment("ANDROID_NDK_HOME", ndkDir.get())
+            environment("PATH", File(cargo).parent + File.pathSeparator + System.getenv("PATH"))
+            commandLine(
+                listOf(cargo, "ndk") +
+                    abis.get().flatMap { listOf("-t", it) } +
+                    listOf("-P", minApi.get().toString(), "-o", out.absolutePath, "build", "--release")
+            )
+        }
+    }
+}
+
+// Release-Signing wird NICHT im Repo abgelegt. Die Werte kommen wahlweise aus
+// Umgebungsvariablen oder aus einer lokalen, nicht versionierten keystore.properties-Datei
+// neben diesem build.gradle.kts. Fehlen sie, fällt der Release-Build auf die Debug-Signatur
+// zurück, damit `assembleRelease` auch ohne Secrets lokal lauffähig bleibt.
+val keystorePropertiesFile = rootProject.file("app/keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use { load(it) }
+    }
+}
+
+fun releaseSigningValue(key: String): String? =
+    System.getenv(key)?.takeIf { it.isNotBlank() }
+        ?: keystoreProperties.getProperty(key)?.takeIf { it.isNotBlank() }
+
+val releaseStorePath = releaseSigningValue("SILBERLING_KEYSTORE_PATH")
+val releaseStorePassword = releaseSigningValue("SILBERLING_KEYSTORE_PASSWORD")
+val releaseKeyAlias = releaseSigningValue("SILBERLING_KEY_ALIAS")
+val releaseKeyPassword = releaseSigningValue("SILBERLING_KEY_PASSWORD")
+val hasReleaseSigningSecrets = listOf(
+    releaseStorePath,
+    releaseStorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword
+).all { !it.isNullOrBlank() }
+
+android {
+    namespace = "de.ble1st.silberling"
+    ndkVersion = silberlingNdkVersion
+    compileSdk {
+        version = release(37)
+    }
+
+    defaultConfig {
+        applicationId = "de.ble1st.silberling"
+        minSdk = silberlingMinSdk
+        targetSdk = 37
+        versionCode = 1
+        versionName = "0.1"
+
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        ndk {
+            abiFilters += rustAbis
+        }
+    }
+
+    if (hasReleaseSigningSecrets) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(releaseStorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                enableV3Signing = true
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            optimization {
+                enable = true
+            }
+            signingConfig = if (hasReleaseSigningSecrets) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+    }
+    buildFeatures {
+        compose = true
+    }
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+        jniLibs {
+            // Unstripped so Rust panic backtraces on the device resolve to file:line.
+            keepDebugSymbols += "**/libsilberling_core.so"
+        }
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val taskName = "cargoNdk" + variant.name.replaceFirstChar { it.uppercase() }
+        val cargoTask = tasks.register<CargoNdkTask>(taskName) {
+            group = "rust"
+            description = "Baut rust/ mit cargo-ndk für ${rustAbis.joinToString()}"
+            val rust = rootProject.layout.projectDirectory.dir("rust")
+            rustDir.set(rust)
+            rustSources.from(rust.asFileTree.matching { exclude("target/**") })
+            abis.set(rustAbis)
+            minApi.set(silberlingMinSdk)
+            ndkDir.set(sdkComponents.sdkDirectory.map { it.dir("ndk/$silberlingNdkVersion").asFile.absolutePath })
+            val homeCargo = File(System.getProperty("user.home"), ".cargo/bin/cargo")
+            cargoExecutable.set(if (homeCargo.exists()) homeCargo.absolutePath else "cargo")
+        }
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(cargoTask, CargoNdkTask::outputDir)
+    }
+}
+
+dependencies {
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.material)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.activity.compose)
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.ui)
+    implementation(libs.androidx.ui.graphics)
+    implementation(libs.androidx.ui.tooling.preview)
+    implementation(libs.androidx.material3)
+    implementation(libs.androidx.material.icons.extended)
+    implementation(libs.androidx.navigation.compose)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.libvlc.all)
+
+    debugImplementation(libs.androidx.ui.tooling)
+
+    testImplementation(libs.junit)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.androidx.espresso.core)
+}
