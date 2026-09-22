@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Eject
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.ble1st.silberling.log.SLog
 import de.ble1st.silberling.player.PlaybackSource
+import de.ble1st.silberling.usb.BlankInfo
 import de.ble1st.silberling.usb.ActionReport
 import de.ble1st.silberling.usb.DriveManager
 import de.ble1st.silberling.usb.DriveState
@@ -268,6 +270,22 @@ private fun Connected(s: DriveState.Connected) {
 
     OutlinedButton(
         onClick = {
+            SLog.i("ui/drive", "Knopf: Rohling prüfen")
+            DriveManager.inspectMedium()
+        },
+        enabled = s.busy == null,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Icon(Icons.Filled.LocalFireDepartment, contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text("Rohling prüfen")
+    }
+
+    s.blank?.let { BlankCard(it) }
+    s.blankError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+
+    OutlinedButton(
+        onClick = {
             SLog.i("ui/drive", "Knopf: Diagnose-Dump")
             DriveManager.diagnose()
         },
@@ -359,6 +377,41 @@ private fun ResultCard(report: ActionReport) {
             if (!report.ok) {
                 report.steps.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
             }
+        }
+    }
+}
+
+/**
+ * Phase 7.2: what the blank in the tray is. Nothing here has been written to – the whole
+ * inspection is read-only, which is why this card can appear for a pressed DVD too.
+ */
+@Composable
+private fun BlankCard(b: BlankInfo) {
+    val color = if (b.burnable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (b.burnable) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline, contentDescription = null, tint = color)
+                Spacer(Modifier.width(8.dp))
+                Text(b.verdict, color = color, style = MaterialTheme.typography.bodyMedium)
+            }
+            val rows = buildList {
+                add("Medium" to b.profileName)
+                b.discStatus?.let { add("Zustand" to if (b.erasable) "$it, löschbar" else it) }
+                b.capacityMib?.let { add("Kapazität" to "$it MiB (${b.capacityBlocks} Sektoren)") }
+                b.nextWritable?.let { add("Schreibposition" to "Sektor $it") }
+                if (b.speeds.isNotEmpty()) add("Geschwindigkeiten" to b.speeds.joinToString(", ") { it.label() })
+                add("Underrun-Schutz" to if (b.underrunProof) "ja" else "nein")
+                add("Simulation möglich" to if (b.canSimulate) "ja" else "nein")
+            }
+            rows.forEach { (k, v) ->
+                Row {
+                    Text("$k: ", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                    Text(v, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            b.hints.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+            Text("Es wurde nichts geschrieben – nur gelesen. (${b.ms} ms)", style = MaterialTheme.typography.labelSmall)
         }
     }
 }

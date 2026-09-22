@@ -4,6 +4,7 @@
 //! sense codes into plain text.
 
 pub mod css_cmd;
+pub mod medium;
 mod diagnose;
 mod read;
 pub mod speed;

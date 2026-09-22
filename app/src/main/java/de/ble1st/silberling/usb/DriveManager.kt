@@ -57,6 +57,9 @@ sealed interface DriveState {
         /** libdvdread IFO analysis (titles, runtimes, menus); read automatically after the listing. */
         val analysis: DiscAnalysis? = null,
         val analysisError: String? = null,
+        /** Phase 7.2: verdict on a blank, asked for by hand. Read-only, writes nothing. */
+        val blank: BlankInfo? = null,
+        val blankError: String? = null,
     ) : DriveState
 }
 
@@ -277,6 +280,41 @@ object DriveManager {
     }
 
     fun dismissDiagnose() = updateConnected { it.copy(diagnose = null) }
+
+    /**
+     * Phase 7.2: judge the medium in the tray. Sends read-only commands only – no write, no
+     * format, no mode select – so this is safe to press with any disc inserted.
+     */
+    fun inspectMedium() {
+        val s = session ?: return
+        val current = _state.value as? DriveState.Connected ?: return
+        if (current.busy != null) {
+            SLog.w(TAG, "Rohling prüfen ignoriert: beschäftigt mit ${current.busy}")
+            return
+        }
+        SLog.i(TAG, "UI: Rohling prüfen angefordert")
+        updateConnected { it.copy(busy = "Rohling prüfen", blank = null, blankError = null) }
+        scope.launch {
+            val result = withContext(nativeDispatcher) {
+                parseEnvelope(NativeBridge.nativeDriveInspectMedium(s.handle)) { BlankInfo.from(it as JSONObject) }
+            }
+            if (session !== s) return@launch
+            when (result) {
+                is NativeResult.Ok -> {
+                    val b = result.value
+                    SLog.i(TAG, "Rohling: ${b.profileName}, ${b.verdict} (${b.ms} ms)")
+                    updateConnected { it.copy(busy = null, blank = b) }
+                }
+                is NativeResult.Err -> if (result.disconnected) {
+                    handleDisconnect(s)
+                } else {
+                    updateConnected { it.copy(busy = null, blankError = "Rohling prüfen fehlgeschlagen: ${result.message}") }
+                }
+            }
+        }
+    }
+
+    fun dismissBlank() = updateConnected { it.copy(blank = null, blankError = null) }
 
     fun listDisc() {
         val s = session ?: return

@@ -205,6 +205,30 @@ pub struct Configuration {
     pub serial_number: Option<String>,
     pub firmware_date: Option<String>,
     pub css_version: Option<u8>,
+    /// What the drive says about its own write support (features 0x0021, 0x002B, 0x002F).
+    /// `None` = the feature was not reported, which for a blank in the tray means "cannot write".
+    pub write_support: Option<WriteSupport>,
+}
+
+/// Decoded write features. The two bits that matter to us come from feature 0x002F
+/// (DVD-R/-RW Write): the drive tells us itself whether it can protect against underruns and
+/// whether it can simulate a burn – far better than guessing from the medium profile.
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+pub struct WriteSupport {
+    /// BUF – buffer under-run free recording ("burn proof").
+    pub underrun_proof: bool,
+    /// The drive can write with the laser off (mode page 05 Test Write).
+    pub test_write: bool,
+    /// The drive can write DVD-RW, not just DVD-R.
+    pub dvd_rw: bool,
+    /// Feature 0x0021 is current: incremental streaming writable.
+    pub incremental_streaming: bool,
+    /// Link size the drive wants in mode page 05; 16 unless it says otherwise.
+    pub link_size: Option<u8>,
+    /// Feature 0x002B: DVD+R writing.
+    pub dvd_plus_r: bool,
+    /// Feature 0x002A: DVD+RW writing.
+    pub dvd_plus_rw: bool,
 }
 
 fn physical_interface_name(code: u32) -> &'static str {
@@ -236,6 +260,7 @@ pub fn parse_configuration(d: &[u8]) -> Option<Configuration> {
         serial_number: None,
         firmware_date: None,
         css_version: None,
+        write_support: None,
     };
     let mut pos = 8;
     while pos + 4 <= end {
@@ -274,6 +299,35 @@ pub fn parse_configuration(d: &[u8]) -> Option<Configuration> {
                         rm.mechanism_name, rm.can_eject, rm.can_load, rm.lockable, rm.prevent_jumper
                     );
                     cfg.removable = Some(rm);
+                }
+            }
+            // Write features. Bit layouts per MMC-6 5.3; the 0x002F decode matches libburn's
+            // own ("BUF=%d , RDL=%d , TestWrite=%d , DVDRW=%d").
+            0x0021 => {
+                let ws = cfg.write_support.get_or_insert_with(Default::default);
+                ws.incremental_streaming = flags & 0x01 != 0;
+                // Byte 3 counts the link sizes that follow; 16 is the one we want if offered.
+                if let Some(&count) = body.get(3) {
+                    let sizes = body.get(4..4 + count as usize).unwrap_or(&[]);
+                    ws.link_size = sizes.iter().copied().find(|&s| s == 16).or_else(|| sizes.first().copied());
+                }
+                detail = format!("Streaming, Link-Size {:?}", ws.link_size);
+            }
+            0x002A => {
+                cfg.write_support.get_or_insert_with(Default::default).dvd_plus_rw = flags & 0x01 != 0;
+                detail = "DVD+RW".into();
+            }
+            0x002B => {
+                cfg.write_support.get_or_insert_with(Default::default).dvd_plus_r = flags & 0x01 != 0;
+                detail = "DVD+R".into();
+            }
+            0x002F => {
+                if let Some(&b) = body.first() {
+                    let ws = cfg.write_support.get_or_insert_with(Default::default);
+                    ws.underrun_proof = b & 0x40 != 0;
+                    ws.test_write = b & 0x04 != 0;
+                    ws.dvd_rw = b & 0x02 != 0;
+                    detail = format!("BUF={}, TestWrite={}, DVD-RW={}", ws.underrun_proof, ws.test_write, ws.dvd_rw);
                 }
             }
             0x0106 => {
@@ -463,6 +517,11 @@ pub struct DiscInfo {
     pub erasable: bool,
     pub sessions: u16,
     pub first_track: u8,
+    /// Number of the last track of the last session. Sequential media want their track
+    /// information for exactly this track, not for the "invisible" 0xFF.
+    pub last_track: u16,
+    /// Raw disc status (0 = blank, 1 = appendable, 2 = complete), for decisions rather than text.
+    pub status_code: u8,
 }
 
 pub fn parse_disc_info(d: &[u8]) -> Option<DiscInfo> {
@@ -485,6 +544,9 @@ pub fn parse_disc_info(d: &[u8]) -> Option<DiscInfo> {
         erasable: d[2] & 0x10 != 0,
         sessions: u16::from_be_bytes([d[9], d[4]]),
         first_track: d[3],
+        // Like the session count, the last-track number is split: LSB early, MSB appended later.
+        last_track: u16::from_be_bytes([*d.get(11).unwrap_or(&0), d[6]]),
+        status_code: d[2] & 0x03,
     })
 }
 

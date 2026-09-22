@@ -52,6 +52,9 @@ object NativeBridge {
 
     @JvmStatic external fun nativeDriveDiagnose(handle: Long): String?
 
+    /** Judges the blank in the tray (BlankInfo JSON). Read-only: sends no write command. */
+    @JvmStatic external fun nativeDriveInspectMedium(handle: Long): String?
+
     @JvmStatic external fun nativeDriveUsbReset(handle: Long): String?
 
     /** UDF + VIDEO_TS listing of the inserted disc (DiscListing JSON). */

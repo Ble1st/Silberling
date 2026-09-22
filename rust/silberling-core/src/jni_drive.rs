@@ -149,6 +149,15 @@ pub extern "system" fn Java_de_ble1st_silberling_NativeBridge_nativeDriveLoad<'l
     drive_call(&mut env, "nativeDriveLoad", handle, |d| ok(&d.load()))
 }
 
+/// Step 7.2: judge the blank in the tray. Read-only – see `drive::medium`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_de_ble1st_silberling_NativeBridge_nativeDriveInspectMedium<'l>(mut env: JNIEnv<'l>, _class: JClass<'l>, handle: jlong) -> jstring {
+    drive_call(&mut env, "nativeDriveInspectMedium", handle, |d| match d.inspect_medium() {
+        Ok(info) => ok(&info),
+        Err(e) => cmd_err(&e),
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_de_ble1st_silberling_NativeBridge_nativeDriveDiagnose<'l>(mut env: JNIEnv<'l>, _class: JClass<'l>, handle: jlong) -> jstring {
     drive_call(&mut env, "nativeDriveDiagnose", handle, |d| ok(&d.diagnose()))

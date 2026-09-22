@@ -359,8 +359,16 @@ Ohne die kostet jeder Fehlversuch einen Rohling.
   **IMMED-Bitposition jedes einzelnen Kommandos** festnagelt – die sitzt nämlich überall woanders
   (Bit 1 / Bit 0 / Bit 4 / in der Parameterliste), und ein falsch gesetztes IMMED ist genau der
   blockierende Bulk-Transfer, den Phase 6 nicht mehr sehen will.
-- 7.2 `drive/medium.rs`: Rohling beurteilen. **Erster Gerätetest, ohne jeden Schreibversuch** –
-  Rohling rein, Bericht im Log.
+- 7.2 **✅ umgesetzt 2026-09-22, Host-Tests grün, am Gerät noch nicht getestet.**
+  `drive/medium.rs` → `BlankInfo`: Profil, Schreib-Features des Laufwerks (BUF/TestWrite aus
+  Feature 0x002F – das Laufwerk sagt es selbst, statt dass wir es aus dem Medium raten),
+  Disc-Zustand, Schreibposition (NWA), Kapazität, Schreibgeschwindigkeiten, Länge der
+  Write-Parameters-Seite, dazu ein Urteil in einem deutschen Satz. Bis in die UI verdrahtet:
+  `nativeDriveInspectMedium` → `DriveManager.inspectMedium()` → Knopf **„Rohling prüfen"** mit
+  Rohlingskarte im Laufwerk-Screen.
+  **Sieben Kommandos, alle nur lesend** – ein Test hält das fest, indem er nach dem Durchlauf
+  jedes gesendete Opcode prüft: taucht WRITE/MODE SELECT/FORMAT/BLANK/RESERVE/CLOSE auf, schlägt
+  er fehl. Der Knopf ist damit auch mit einer gekauften DVD im Laufwerk gefahrlos.
 - 7.3 `drive/write.rs` + `burn::Burner` + `SimWriter`, Host-Tests.
 - 7.4 Mode Page 05 setzen, Geschwindigkeit wählen, Test-Write.
 - 7.5 `image::FileImage` (ISO über SAF) + `BurnScreen` mit Fortschritt.

@@ -113,6 +113,8 @@ data class ActionReport(
 
 private fun JSONObject.optStringOrNull(key: String): String? = if (isNull(key) || !has(key)) null else getString(key)
 
+private fun JSONObject.optLongOrNull(key: String): Long? = if (isNull(key) || !has(key)) null else getLong(key)
+
 private fun JSONObject.optBooleanOrNull(key: String): Boolean? = if (isNull(key) || !has(key)) null else getBoolean(key)
 
 data class VideoTsFile(
@@ -279,3 +281,57 @@ data class StreamInfo(val handle: Long, val size: Long, val title: String, val c
 private fun JSONArray?.ints(): List<Int> = if (this == null) emptyList() else (0 until length()).map { getInt(it) }
 
 private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { getString(it) }
+
+/**
+ * Answer of `nativeDriveInspectMedium` (Phase 7.2): what the blank in the tray is and whether we
+ * would burn on it. Purely the result of read-only commands.
+ */
+data class BlankInfo(
+    val profileName: String,
+    val writable: Boolean,
+    val discStatus: String?,
+    val erasable: Boolean,
+    val capacityBlocks: Long?,
+    val nextWritable: Long?,
+    val speeds: List<WriteSpeed>,
+    val underrunProof: Boolean,
+    val canSimulate: Boolean,
+    val burnable: Boolean,
+    val verdict: String,
+    val hints: List<String>,
+    val ms: Long,
+) {
+    val capacityMib: Long? get() = capacityBlocks?.let { it * 2048 / (1024 * 1024) }
+
+    companion object {
+        fun from(o: JSONObject) = BlankInfo(
+            profileName = o.optString("profile_name"),
+            writable = !o.isNull("writable"),
+            discStatus = o.optStringOrNull("disc_status"),
+            erasable = o.optBoolean("erasable"),
+            capacityBlocks = o.optLongOrNull("capacity_blocks"),
+            nextWritable = o.optLongOrNull("next_writable"),
+            speeds = o.optJSONArray("speeds").let { a ->
+                if (a == null) emptyList() else (0 until a.length()).map { WriteSpeed.from(a.getJSONObject(it)) }
+            },
+            underrunProof = o.optBoolean("underrun_proof"),
+            canSimulate = o.optBoolean("can_simulate"),
+            burnable = o.optBoolean("burnable"),
+            verdict = o.optString("verdict"),
+            hints = o.optJSONArray("hints").strings(),
+            ms = o.optLong("ms"),
+        )
+    }
+}
+
+/** One write speed the drive offers, as a DVD factor for the UI. */
+data class WriteSpeed(val kbps: Long) {
+    val factor: Double get() = kbps / 1385.0
+
+    /** "4,0x" – the way every burner shows it. */
+    fun label(): String = "%.1fx".format(factor)
+
+    companion object {
+        fun from(o: JSONObject) = WriteSpeed(o.optLong("write_kbps"))
+    }
+}
