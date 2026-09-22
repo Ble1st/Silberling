@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.session.MediaSession
 import android.media.session.PlaybackState as SessionState
@@ -16,11 +18,13 @@ import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import de.ble1st.silberling.MainActivity
 import de.ble1st.silberling.R
+import de.ble1st.silberling.log.MemoryReport
 import de.ble1st.silberling.log.SLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -36,6 +40,7 @@ class PlaybackService : Service() {
     private var session: MediaSession? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var started = false
+    private var screenRegistered = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -64,6 +69,18 @@ class PlaybackService : Service() {
                 acquire(6 * 60 * 60 * 1000L)
             }
         SLog.i(TAG, "Wakelock gehalten (max. 6 h)")
+        SLog.i(TAG, MemoryReport.line(this, "Dienst gestartet"))
+        ContextCompat.registerReceiver(
+            this,
+            screenReceiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        screenRegistered = true
+        startWatchdog()
         scope.launch {
             PlaybackManager.state
                 .map { NotificationContent(it.discTitle, it.paused, it.inMenu, it.titles.getOrNull(it.title), it.chapter, it.chapters, it.timeMs / 5000, it.lengthMs) }
@@ -93,8 +110,47 @@ class PlaybackService : Service() {
         return START_NOT_STICKY
     }
 
+    /**
+     * Phase 6.5: playback is meant to survive the screen going off — this is where the log says
+     * whether it actually did. A stutter that only happens with a dark screen (Doze, CPU
+     * governor) is otherwise invisible, since there is nobody watching when it happens.
+     */
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val s = PlaybackManager.state.value
+            SLog.i(
+                TAG,
+                "Bildschirm ${if (intent.action == Intent.ACTION_SCREEN_OFF) "aus" else "an"}: " +
+                    "Wiedergabe ${s.phase}${if (s.paused) " (pausiert)" else ""}, ${s.timeMs} ms, Wakelock ${wakeLock?.isHeld == true}",
+            )
+            SLog.i(TAG, MemoryReport.line(context, "Bildschirm ${if (intent.action == Intent.ACTION_SCREEN_OFF) "aus" else "an"}"))
+        }
+    }
+
+    /**
+     * Phase 6.5: a foreground service that outlives its playback keeps a wake lock and a
+     * notification for nothing. Nobody would notice except the battery, so the service watches
+     * itself and shuts down rather than lingering.
+     */
+    private fun startWatchdog() {
+        scope.launch {
+            while (true) {
+                delay(WATCHDOG_INTERVAL_MS)
+                val s = PlaybackManager.state.value
+                if (s.phase == Phase.PLAYING || s.phase == Phase.OPENING) continue
+                SLog.w(TAG, "Wachhund: Dienst läuft, aber Wiedergabe ist ${s.phase} – Dienst wird beendet")
+                stopSelf()
+                return@launch
+            }
+        }
+    }
+
     override fun onDestroy() {
         SLog.i(TAG, "Dienst endet")
+        if (screenRegistered) {
+            runCatching { unregisterReceiver(screenReceiver) }.onFailure { SLog.w(TAG, "unregisterReceiver: ${it.message}") }
+            screenRegistered = false
+        }
         scope.cancel()
         session?.run {
             isActive = false
@@ -202,6 +258,7 @@ class PlaybackService : Service() {
         private const val TAG = "service"
         private const val CHANNEL_ID = "wiedergabe"
         private const val NOTIFICATION_ID = 42
+        private const val WATCHDOG_INTERVAL_MS = 30_000L
         private const val ACTION_TOGGLE = "de.ble1st.silberling.TOGGLE"
         private const val ACTION_NEXT = "de.ble1st.silberling.NEXT"
         private const val ACTION_PREV = "de.ble1st.silberling.PREV"

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Eject
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PowerOff
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Troubleshoot
 import androidx.compose.material.icons.filled.Usb
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.UsbOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -61,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.ble1st.silberling.log.SLog
+import de.ble1st.silberling.player.PlaybackSource
 import de.ble1st.silberling.usb.ActionReport
 import de.ble1st.silberling.usb.DriveManager
 import de.ble1st.silberling.usb.DriveState
@@ -74,6 +77,7 @@ import de.ble1st.silberling.usb.Tray
 fun DriveScreen() {
     // Lifecycle-aware: the subscription drives DriveManager's status polling.
     val state by DriveManager.state.collectAsStateWithLifecycle()
+    val powerHint by DriveManager.powerHint.collectAsStateWithLifecycle()
     var menuOpen by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     val iso by IsoManager.state.collectAsStateWithLifecycle()
@@ -126,6 +130,7 @@ fun DriveScreen() {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            powerHint?.let { PowerHintCard(it) }
             when (val s = state) {
                 DriveState.NoDevice -> Message(
                     Icons.Filled.UsbOff,
@@ -163,6 +168,24 @@ fun DriveScreen() {
             },
             dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Abbrechen") } },
         )
+    }
+}
+
+/**
+ * Phase 6.2: why the drive vanished. Shown above everything else because without it the user
+ * only sees "no drive" and has no way to tell a brownout from a loose plug.
+ */
+@Composable
+private fun PowerHintCard(hint: String) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Filled.PowerOff, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                Text("Stromversorgung", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+            }
+            Text(hint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+            TextButton(onClick = { DriveManager.dismissPowerHint() }, modifier = Modifier.align(Alignment.End)) { Text("Verstanden") }
+        }
     }
 }
 
@@ -235,6 +258,10 @@ private fun Connected(s: DriveState.Connected) {
         busy = s.busy != null,
         onRelist = DriveManager::listDisc,
         onReadTest = DriveManager::readTest,
+        analysis = s.analysis,
+        analysisError = s.analysisError,
+        source = PlaybackSource.DRIVE,
+        onAnalyze = DriveManager::analyze,
     )
 
     InfoCard(s.info.rows)

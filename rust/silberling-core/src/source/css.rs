@@ -118,6 +118,8 @@ mod tests {
             player_key: Some(0),
             disc_key_position: Some(1),
             titles: vec![TitleKey { file: "VTS_01_1.VOB".into(), start: 2, end: 4, key: Some(key), flags: String::new(), error: None, ms: 0 }],
+            from_cache: false,
+            cache_saved: None,
             ms: 0,
         })
     }

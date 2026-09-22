@@ -54,6 +54,9 @@ sealed interface DriveState {
         val listing: DiscListing? = null,
         val listingError: String? = null,
         val readTest: ReadTestResult? = null,
+        /** libdvdread IFO analysis (titles, runtimes, menus); read automatically after the listing. */
+        val analysis: DiscAnalysis? = null,
+        val analysisError: String? = null,
     ) : DriveState
 }
 
@@ -68,6 +71,12 @@ object DriveManager {
     private const val TAG = "usb"
     private const val ACTION_USB_PERMISSION = "de.ble1st.silberling.USB_PERMISSION"
     private const val POLL_INTERVAL_MS = 1000L
+    /**
+     * Read speed for everything we do with a disc (≈4x DVD). Playback needs ≈1.3x, listing and
+     * analysis only seek; full speed costs current the phone alone cannot deliver (the drive
+     * drew ≈1.8 A and dropped off the bus mid-analysis, see logs/device-20260922b).
+     */
+    private const val READ_KBPS = 4 * 1385
 
     private lateinit var app: Application
     private var usbManager: UsbManager? = null
@@ -78,6 +87,19 @@ object DriveManager {
 
     private val _state = MutableStateFlow<DriveState>(DriveState.NoDevice)
     val state: StateFlow<DriveState> = _state.asStateFlow()
+
+    /**
+     * Phase 6.2: why the drive vanished, when the power readings point at a brownout. Survives
+     * the session (the state goes back to [DriveState.NoDevice] on a disconnect, which carries
+     * no room for an explanation) and is cleared once a drive is connected again.
+     */
+    private val _powerHint = MutableStateFlow<String?>(null)
+    val powerHint: StateFlow<String?> = _powerHint.asStateFlow()
+
+    fun dismissPowerHint() {
+        SLog.i(TAG, "Stromhinweis weggewischt")
+        _powerHint.value = null
+    }
 
     private class Session(
         val device: UsbDevice,
@@ -142,6 +164,14 @@ object DriveManager {
             _state.subscriptionCount.map { it > 0 }.distinctUntilChanged().collect { observed ->
                 SLog.d(TAG, "Laufwerksanzeige sichtbar: $observed")
                 updatePolling(observed)
+            }
+        }
+        // Phase 6.2: `busy` already names what the drive is doing ("Lesetest", "Wiedergabe",
+        // "Auswerfen", …). Feeding it to PowerWatch from here keeps the load label correct for
+        // every action without a call at each site.
+        scope.launch {
+            _state.map { (it as? DriveState.Connected)?.busy }.distinctUntilChanged().collect { busy ->
+                if (busy == null) PowerWatch.idle() else PowerWatch.busy(busy)
             }
         }
         scan("App-Start")
@@ -256,7 +286,10 @@ object DriveManager {
         updateConnected { it.copy(busy = "Disc lesen", listingError = null) }
         scope.launch {
             val started = SystemClock.elapsedRealtime()
-            val result = withContext(nativeDispatcher) { parseEnvelope(NativeBridge.nativeDriveListing(s.handle)) { DiscListing.from(it as JSONObject) } }
+            val result = withContext(nativeDispatcher) {
+                setSpeed(s.handle, READ_KBPS, "vor der Dateiliste")
+                parseEnvelope(NativeBridge.nativeDriveListing(s.handle)) { DiscListing.from(it as JSONObject) }
+            }
             if (session !== s) return@launch
             val ms = SystemClock.elapsedRealtime() - started
             when (result) {
@@ -264,12 +297,44 @@ object DriveManager {
                     val l = result.value
                     SLog.i(TAG, "Dateiliste: „${l.title}“, ${l.files.size} Dateien in VIDEO_TS, ${l.warnings.size} Warnungen, $ms ms")
                     updateConnected { it.copy(busy = null, listing = l) }
+                    if (l.hasVideoTs) analyze() else SLog.i(TAG, "Kein VIDEO_TS – keine IFO-Analyse")
                 }
                 is NativeResult.Err -> if (result.disconnected) {
                     handleDisconnect(s)
                 } else {
                     SLog.w(TAG, "Dateiliste fehlgeschlagen nach $ms ms: ${result.message}")
                     updateConnected { it.copy(busy = null, listingError = result.message) }
+                }
+            }
+        }
+    }
+
+    /** IFO analysis via libdvdread: title overview with runtimes, languages, menus. */
+    fun analyze() {
+        val s = session ?: return
+        val current = _state.value as? DriveState.Connected ?: return
+        if (current.busy != null) {
+            SLog.w(TAG, "Analyse ignoriert: beschäftigt mit ${current.busy}")
+            return
+        }
+        SLog.i(TAG, "Disc wird analysiert (IFO via libdvdread)")
+        updateConnected { it.copy(busy = "Disc analysieren", analysisError = null) }
+        scope.launch {
+            val started = SystemClock.elapsedRealtime()
+            val result = withContext(nativeDispatcher) { parseEnvelope(NativeBridge.nativeDriveAnalyze(s.handle)) { DiscAnalysis.from(it as JSONObject) } }
+            if (session !== s) return@launch
+            val ms = SystemClock.elapsedRealtime() - started
+            when (result) {
+                is NativeResult.Ok -> {
+                    val a = result.value
+                    SLog.i(TAG, "Analyse: ${a.titles.size} Titel, Haupttitel ${a.mainTitle}, ${a.menus.size} Menü-Sprachblöcke, Regionen ${a.regions}, ${a.warnings.size} Warnungen, $ms ms")
+                    updateConnected { it.copy(busy = null, analysis = a) }
+                }
+                is NativeResult.Err -> if (result.disconnected) {
+                    handleDisconnect(s)
+                } else {
+                    SLog.w(TAG, "Analyse fehlgeschlagen nach $ms ms: ${result.message}")
+                    updateConnected { it.copy(busy = null, analysisError = result.message) }
                 }
             }
         }
@@ -330,6 +395,16 @@ object DriveManager {
     fun playbackEnded(reason: String) {
         SLog.i(TAG, "Wiedergabe beendet ($reason) – Status-Abfrage läuft wieder")
         updateConnected { if (it.busy == "Wiedergabe") it.copy(busy = null) else it }
+        val s = session ?: return
+        scope.launch { withContext(nativeDispatcher) { setSpeed(s.handle, READ_KBPS, "nach der Wiedergabe") } }
+    }
+
+    /** Runs on [nativeDispatcher]. Never fails an operation: the drive may simply refuse. */
+    private fun setSpeed(handle: Long, kbps: Int, why: String) {
+        when (val r = parseEnvelope(NativeBridge.nativeDriveSetSpeed(handle, kbps)) { it.toString() }) {
+            is NativeResult.Ok -> SLog.i(TAG, "Lesegeschwindigkeit $why auf $kbps kB/s: ${r.value}")
+            is NativeResult.Err -> SLog.w(TAG, "Lesegeschwindigkeit $why nicht gesetzt: ${r.message}")
+        }
     }
 
     /** The stream saw the drive vanish (ENXIO); treat like any other disconnect. */
@@ -389,6 +464,8 @@ object DriveManager {
             when (result) {
                 is OpenResult.Opened -> {
                     session = result.session
+                    PowerWatch.start(app, "Laufwerk $label verbunden")
+                    _powerHint.value = null
                     _state.value = DriveState.Connecting(label, "Laufwerk wird identifiziert")
                     identify(result.session)
                 }
@@ -514,11 +591,11 @@ object DriveManager {
                 val status = result.value
                 val discReady = status.ready && status.medium == Medium.PRESENT
                 updateConnected {
-                    if (discReady || (it.listing == null && it.listingError == null && it.readTest == null)) {
+                    if (discReady || (it.listing == null && it.listingError == null && it.readTest == null && it.analysis == null && it.analysisError == null)) {
                         it.copy(status = status, statusError = null)
                     } else {
-                        SLog.i(TAG, "Disc nicht mehr bereit (${status.readiness}) – Dateiliste verworfen")
-                        it.copy(status = status, statusError = null, listing = null, listingError = null, readTest = null)
+                        SLog.i(TAG, "Disc nicht mehr bereit (${status.readiness}) – Dateiliste und Analyse verworfen")
+                        it.copy(status = status, statusError = null, listing = null, listingError = null, readTest = null, analysis = null, analysisError = null)
                     }
                 }
                 val now = _state.value as? DriveState.Connected
@@ -540,6 +617,7 @@ object DriveManager {
     private fun onDetached(device: UsbDevice?) {
         val s = session
         if (s != null && (device == null || device.deviceName == s.device.deviceName)) {
+            _powerHint.value = PowerWatch.onDisconnect(app, "USB-Broadcast „abgezogen“")
             closeSession("Gerät abgezogen")
         }
         permissionAskedFor = null
@@ -548,7 +626,10 @@ object DriveManager {
 
     private fun handleDisconnect(s: Session) {
         SLog.w(TAG, "Laufwerk ${s.label} antwortet nicht mehr (getrennt)")
-        if (session === s) closeSession("Verbindung verloren")
+        if (session === s) {
+            _powerHint.value = PowerWatch.onDisconnect(app, "Kommando meldet ENODEV")
+            closeSession("Verbindung verloren")
+        }
         scan("Verbindung verloren")
     }
 
@@ -560,6 +641,7 @@ object DriveManager {
         pollErrors = 0
         val seconds = (SystemClock.elapsedRealtime() - s.openedAt) / 1000
         SLog.i(TAG, "Schließe Sitzung mit ${s.label} nach $seconds s: $reason")
+        PowerWatch.stop(reason)
         _state.value = DriveState.NoDevice
         scope.launch(nativeDispatcher) {
             NativeBridge.nativeDriveClose(s.handle)

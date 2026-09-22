@@ -113,6 +113,7 @@ import de.ble1st.silberling.usb.DriveManager
 import de.ble1st.silberling.usb.DriveState
 import de.ble1st.silberling.usb.IsoManager
 import de.ble1st.silberling.usb.Medium
+import de.ble1st.silberling.usb.formatDuration
 import kotlinx.coroutines.delay
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
@@ -495,6 +496,15 @@ private fun InlineControls(s: PlaybackState, onFullscreen: () -> Unit) {
 
     s.videoSize?.let { Text("Video $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     s.stats?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    // Phase 6.3: a scratched disc plays on with gaps rather than stopping. Say so, otherwise the
+    // stutter looks like a bug in the player instead of a mark on the disc.
+    if (s.lostSectors > 0) {
+        Text(
+            "${s.lostSectors} Sektoren waren nicht lesbar (Kratzer?) – an diesen Stellen stockt Bild oder Ton.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
     Text(
         "Tipp: Handy quer drehen = Vollbild. Tasten: Pfeile/OK im Menü, ←/→ springen, Leertaste Pause, M Menü.",
         style = MaterialTheme.typography.bodySmall,
@@ -544,7 +554,7 @@ private fun SourcePicker(s: PlaybackState, drive: DriveState, isoOpen: Boolean, 
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         SLog.i(TAG, "Benachrichtigungs-Berechtigung: ${if (granted) "erteilt" else "verweigert"}")
     }
-    val play = { source: PlaybackSource ->
+    val play = { source: PlaybackSource, title: Int? ->
         // The media notification (background controls) needs this on Android 13+; playback works without.
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -552,7 +562,7 @@ private fun SourcePicker(s: PlaybackState, drive: DriveState, isoOpen: Boolean, 
             SLog.i(TAG, "Frage Benachrichtigungs-Berechtigung an")
             notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        PlaybackManager.play(source)
+        PlaybackManager.play(source, title)
     }
     s.error?.let {
         Card(Modifier.fillMaxWidth()) {
@@ -569,13 +579,21 @@ private fun SourcePicker(s: PlaybackState, drive: DriveState, isoOpen: Boolean, 
     }
     Text("Quelle", style = MaterialTheme.typography.titleSmall)
     Button(
-        onClick = { play(PlaybackSource.DRIVE) },
+        onClick = { play(PlaybackSource.DRIVE, null) },
         enabled = discReady && connected.busy == null,
         modifier = Modifier.fillMaxWidth(),
     ) { Text("Disc im Laufwerk abspielen") }
+    val main = connected?.analysis?.let { a -> a.titles.firstOrNull { it.number == a.mainTitle } }
+    if (main != null && discReady) {
+        OutlinedButton(
+            onClick = { SLog.i(TAG, "Knopf: Haupttitel ${main.number} direkt"); play(PlaybackSource.DRIVE, main.number) },
+            enabled = connected.busy == null,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Haupttitel direkt (Titel ${main.number}, ${formatDuration(main.durationMs)})") }
+    }
     Text(driveHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     FilledTonalButton(
-        onClick = { play(PlaybackSource.ISO) },
+        onClick = { play(PlaybackSource.ISO, null) },
         enabled = isoOpen,
         modifier = Modifier.fillMaxWidth(),
     ) { Text("ISO-Datei abspielen") }

@@ -1,6 +1,7 @@
 pub mod css;
 pub mod drive;
 pub mod dvd;
+pub mod dvdread;
 pub mod hex;
 pub mod logging;
 pub mod playback;

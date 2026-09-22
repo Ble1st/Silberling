@@ -28,6 +28,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.ble1st.silberling.log.SLog
+import de.ble1st.silberling.player.PlaybackSource
+import de.ble1st.silberling.usb.DiscAnalysis
 import de.ble1st.silberling.usb.DiscListing
 import de.ble1st.silberling.usb.IsoManager
 import de.ble1st.silberling.usb.IsoState
@@ -44,6 +46,10 @@ fun DiscSection(
     busy: Boolean,
     onRelist: () -> Unit,
     onReadTest: () -> Unit,
+    analysis: DiscAnalysis?,
+    analysisError: String?,
+    source: PlaybackSource,
+    onAnalyze: () -> Unit,
 ) {
     listingError?.let {
         Card(Modifier.fillMaxWidth()) {
@@ -51,6 +57,16 @@ fun DiscSection(
                 Text("Dateisystem nicht lesbar", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
                 Text(it, style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = onRelist, enabled = !busy) { Text("Erneut lesen") }
+            }
+        }
+    }
+    analysis?.let { TitleOverviewCard(it, source, canPlay = !busy) }
+    analysisError?.let {
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("IFO-Analyse fehlgeschlagen", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
+                Text(it, style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = onAnalyze, enabled = !busy) { Text("Erneut analysieren") }
             }
         }
     }
@@ -214,6 +230,10 @@ fun IsoSection(s: IsoState) {
         busy = s.busy != null,
         onRelist = IsoManager::listing,
         onReadTest = IsoManager::readTest,
+        analysis = s.analysis,
+        analysisError = s.analysisError,
+        source = PlaybackSource.ISO,
+        onAnalyze = IsoManager::analyze,
     )
 }
 

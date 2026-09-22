@@ -6,6 +6,7 @@
 pub mod css_cmd;
 mod diagnose;
 mod read;
+pub mod speed;
 
 pub use read::ReadStats;
 
@@ -211,6 +212,11 @@ impl<I: UsbIo> Drive<I> {
 
     pub fn label(&self) -> &str {
         &self.label
+    }
+
+    /// True once the device vanished from the bus (Phase 6.1); nothing will work again.
+    pub fn is_gone(&self) -> bool {
+        self.bot.is_gone()
     }
 
     /// Runs one command; on CHECK CONDITION fetches and decodes sense data, and retries

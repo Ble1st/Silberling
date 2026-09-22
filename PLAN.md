@@ -105,18 +105,18 @@ Gradle ruft vor dem Merge der JNI-Libs `cargo ndk -t arm64-v8a -t x86_64 … bui
 - 1.5 Laufwerk-Screen: Hersteller/Modell/Firmware, Profil, Tray und Medium, Knöpfe Auswerfen/Laden, „Diagnose-Dump“.
 - **Test:** Laufwerk anstecken → Berechtigung → Infos → Auswerfen → Laden, jeweils mit und ohne Disc. Außerdem Abstecken im laufenden Betrieb und wieder Anstecken. Auf die Stromversorgung achten, bei Bedarf Y-Kabel oder Hub mit Netzteil.
 
-### Phase 2 – Disc lesen — ✅ umgesetzt 2026-09-21 (Rust `drive/read.rs` `source/` `udf/` `dvd/`, Kotlin `IsoManager` + Dateiliste/Lesetest im Laufwerk-Screen), am Gerät getestet 2026-09-21 (Dateiliste ok, ≈2,2 MiB/s, CSS-Sektoren werden mit 5/6F/03 verweigert). SET CD SPEED noch nicht umgesetzt. Test-ISO: `cargo run --example make_test_image -- out.iso`.
+### Phase 2 – Disc lesen — ✅ umgesetzt 2026-09-21 (Rust `drive/read.rs` `source/` `udf/` `dvd/`, Kotlin `IsoManager` + Dateiliste/Lesetest im Laufwerk-Screen), am Gerät getestet 2026-09-21 (Dateiliste ok, ≈2,2 MiB/s, CSS-Sektoren werden mit 5/6F/03 verweigert). SET STREAMING / SET CD SPEED umgesetzt 2026-09-22 (`drive/speed.rs`: 4x beim Öffnen des Wiedergabe-Streams, Maximum danach), am Gerät noch nicht getestet. Test-ISO: `cargo run --example make_test_image -- out.iso`.
 - 2.1 READ CAPACITY, READ(10)/(12). Vorauslesen mit 32–64 Sektoren pro Transfer, Wiederholungen mit Backoff, optional SET CD SPEED / SET STREAMING (leiser, stabiler). Durchsatz-Statistik ins Log.
 - 2.2 `SectorSource`: `UsbDriveSource` und `IsoFileSource` (Datei-FD über SAF). Alle Schichten darüber wissen nicht, woher die Sektoren kommen.
 - 2.3 UDF-Parser in Rust (Port von `Connectias-dvd/udf/`, Host-Tests gegen das Test-ISO) und Auflistung von VIDEO_TS mit Extents.
 - **Test:** Disc einlegen → Dateiliste von VIDEO_TS erscheint. Test-ISO wählen → gleiche Liste (geht mit Kabel-adb).
 
-### Phase 3 – Wiedergabe mit vollständiger Menü-Navigation — 🔧 umgesetzt 2026-09-21, Test am Gerät steht aus
+### Phase 3 – Wiedergabe mit vollständiger Menü-Navigation — ✅ umgesetzt und am Gerät getestet 2026-09-21 (Menüs, Film, Vollbild, Sprünge, Seek, PiP, Fortsetzen)
 **Geändert gegenüber dem ursprünglichen Plan:** Die Testdisc ist eine CSS-verschlüsselte gekaufte DVD, deshalb ist CSS (bisher Phase 4) vorgezogen und die Basis von Phase 3. Eine unverschlüsselte Menü-Test-DVD wird nicht gebaut.
 Umgesetzt:
 - Rust: `css/` (Bus-Authentisierung, Disc-Key, Title-Keys, Descramble, geprüft gegen Vektoren aus dem Original-`css.c`) und `source/css.rs`.
 - Rust: `playback/` (`DiscStream` mit Vorlese-Thread, 32-Sektor-Blöcke, CSS-Entschlüsselung beim Lesen) und `jni_stream.rs`.
-- Kotlin: `player/DiscProxyFd` (Proxy-FD) und `player/PlaybackManager` (libVLC 3.7.6, `:demux=dvd`, Events, Touch, Steuerkreuz, Menü, Spuren).
+- Kotlin: `player/DiscProxyFd` (Proxy-FD) und `player/PlaybackManager` (anfangs libVLC 3.7.6, jetzt 4.0.0-eap29, `:demux=dvd`, Events, Touch, Steuerkreuz, Menü, Spuren).
 - Lesetest mit CSS-Anzeige.
 - Touch: Surface-Pixel gehen unverändert an `sendMouseEvent`, VLC rechnet selbst in Videokoordinaten um. Der Button-Wert wird nicht umgesetzt: 0 = links. Nur „links loslassen“ löst `dvdnav_mouse_activate` aus.
 - Gerätetest 1 (2026-09-21):
@@ -143,7 +143,10 @@ Umgesetzt:
   - Fortsetzen pro Disc (`PlayerPrefs`, Schlüssel Volume-ID|Größe).
   - Bevorzugte Sprachen (`:audio-/sub-/menu-language`).
   - Tasten (`MainActivity.onKeyDown` → `PlaybackManager.onKey`).
-  - Offen: Schlüssel-Cache pro Disc, `setAutoEnterEnabled` für PiP (Lint-Hinweis).
+  - Nachgezogen 2026-09-22 (am Gerät noch nicht getestet):
+    - CSS-Schlüssel-Cache pro Disc (`css/keycache.rs`).
+    - PiP per `setAutoEnterEnabled` ab Android 12.
+    - Direktstart eines Titels aus der Titelübersicht (`play(source, startTitle)`).
 - Punkt (c): VLCs libdvdcss sieht im Stream-Modus keine Scrambling-Bits mehr (sie werden gelöscht) → knackt nichts, setzt Null-Key, lässt die Daten in Ruhe. Das kostet ≈2000 Blöcke Scan pro Titelstart; das Log (`DVDCSS_VERBOSE=2`) zeigt es.
 
 Ursprüngliche Schritte:
@@ -157,7 +160,19 @@ Ursprüngliche Schritte:
   - Kapitelmenü → zurück, Spurwechsel, Seek.
   - Das Standbild bleibt stehen, bis ein Knopf gedrückt wird.
 
-### Phase 4 – CSS (gekaufte DVDs) — ✅ in Phase 3 vorgezogen (4.1, 4.2, 4.4 umgesetzt; 4.3 wird im Phase-3-Gerätetest geprüft)
+### Phase 4 – CSS (gekaufte DVDs) — ✅ in Phase 3 vorgezogen, am Gerät mit der verschlüsselten Testdisc getestet 2026-09-21 (4.3 bestätigt); 4.4 vervollständigt 2026-09-22
+- 4.4 umgesetzt:
+  - Regionsfehler: Gemeldet wird `CssError::RegionMismatch` (Disc- und Laufwerksregion, verbleibende Änderungen), wenn eines davon eintritt:
+    - Sense 6F/04 oder 6F/05 beim Disc-Key.
+    - ASF=0 bei nicht passender Region.
+    - Alle Title-Keys werden verweigert.
+  - `DriveRegionUnset`: RPC-II-Laufwerk ohne gesetzte Region.
+  - `TitleKeysRefused`.
+  - SimDrive-Tests für alle Fälle.
+- Schlüssel-Cache (`css/keycache.rs`, `files/css-keys/`):
+  - Schlüssel ist Disc-Key + FNV-Fingerabdruck des VOB-Layouts.
+  - Bei einem Treffer entfallen die Title-Key-Anmeldungen (≈2,8 s bei 22 VOBs). Nur die Anmeldung für den Disc-Key bleibt, weil sie die Sektoren freischaltet (ASF).
+  - Gespeichert wird nur ein vollständiger Satz.
 - 4.1 Rust-Port: Bus-Authentisierung (AGID, Challenge, KEY1/KEY2), Disc-Key, Title-Keys per REPORT KEY, RPC-/Regionsstatus auslesen und loggen.
 - 4.2 Entschlüsselnde `SectorSource`: Title-Key je VOB-Extent (aus UDF), Scrambling-Bits prüfen und nach dem Entschlüsseln löschen.
 - 4.3 Prüfen, dass VLCs libdvdcss nicht dazwischenfunkt (Punkt (c)). Falls doch: gegensteuern.
@@ -165,13 +180,72 @@ Ursprüngliche Schritte:
 - **Test:** eigene gekaufte DVD mit Menü und Film. Im Log muss der Schlüsselaustausch Schritt für Schritt stehen.
 - Hinweis: Nur für eigene Discs gedacht. Die rechtliche Einordnung (Umgehung nach §95a UrhG) liegt bei dir.
 
-### Phase 5 – Disc-Analyse mit libdvdread
+### Phase 5 – Disc-Analyse mit libdvdread — 🔧 umgesetzt 2026-09-22 (Host-Tests grün), am Gerät noch nicht getestet
+- libdvdread 7.1.1 (0f30df5) liegt in `rust/third_party/libdvdread`.
+  - Build mit `cc` in `build.rs`, mit `-fvisibility=hidden`: kein Symbolkonflikt mit dem libdvdread in libVLC.
+  - Ohne libdvdcss: `DVDREAD_NOKEYS`-Weg, weil unser Stream schon entschlüsselt liefert.
+- Rust `dvdread/`:
+  - `DVDOpenStream2` mit Rust-Callbacks über `CachedSource`; der Logger geht per `vsnprintf` ins Log.
+  - `model.rs` baut `DiscInfo`: Titel, Laufzeiten aus den Zellen, Kapitel, Ton- und UT-Spuren, Menüs mit Knopfanzahl aus dem ersten NAV-Pack, Regionen, Haupttitel.
+  - `ifo_print` schreibt den vollständigen IFO-Dump über die stdout-Umleitung ins Log.
+  - Bindings mit `tools/gen_dvdread_ffi.sh` (bindgen + NDK-libclang), eingecheckt als `ffi.rs`.
+  - Host-Test gegen eine synthetische Disc aus `ifo_writer.rs`.
+- Kotlin:
+  - Die Analyse läuft automatisch nach der Dateiliste (Laufwerk und ISO).
+  - `TitleViews.kt` zeigt die Titelübersicht: Laufzeiten, Kapitel, Sprachen, Menüs, Stern für den Haupttitel, ▶ je Titel.
+  - Im Player gibt es den Knopf „Haupttitel direkt“.
 - 5.1 libdvdread gepinnt nach `rust/third_party`, eigenes `config.h`, Build mit `cc`, FFI und Stream-Callbacks in Rust, Logger-Callback → Log.
 - 5.2 Beim Einlegen einen vollständigen IFO-Dump ins Log schreiben: VMG/VTS, PGCs, Zellen, Menüs, Anzahl der Buttons, Audio-/SPU-Attribute. Das ist die Grundlage, um Menüprobleme zu diagnostizieren.
 - 5.3 Eigene Titelübersicht zusätzlich zum Disc-Menü (die Idee aus Connectias: Bonus-Titel direkt anwählbar), mit Laufzeiten.
 
-### Phase 6 – Härtung
-Abstecken und Strommangel, Lesefehler bei zerkratzten Discs, Fortsetzen an der letzten Stelle, Hintergrund und Bildschirm aus, Speicherverbrauch.
+### Phase 6 – Härtung — 🔧 umgesetzt 2026-09-22 (Host-Tests grün), am Gerät noch nicht getestet
+Ausgangspunkt ist der Gerätetest vom 2026-09-22 (`logs/device-20260922b/`): mitten in der Disc-Analyse
+verschwand das Laufwerk vom Bus (JMS583 und Laufwerk gleichzeitig getrennt, kein Handgriff am Kabel),
+danach liefen noch reihenweise Kommandos ins Leere und 12 s später fragte der Status-Poll ein totes
+Gerät ab. Genau diese fünf Punkte:
+
+- 6.1 **Abstecken** – ein einziger Riegel statt vieler Fehlversuche.
+  - Rust `Bot`: Riegel `gone`. Sobald ein Transfer `Disconnected` meldet, schlägt jedes weitere
+    Kommando sofort fehl, ohne den fd noch einmal anzufassen; geloggt wird das einmal mit der
+    Nummer des Kommandos, das den Riegel gesetzt hat, danach nur noch auf Trace.
+  - Kotlin `DriveManager`: die Sitzung wird beim Abziehen sofort als tot markiert, damit schon
+    eingereihte Aufträge auf dem seriellen Dispatcher gar nicht mehr loslaufen.
+  - Wiedergabe: Fortsetzen-Punkt wird vor dem Abbau von VLC geschrieben, die Meldung nennt den
+    Grund und den Sektor, an dem es aufhörte.
+- 6.2 **Strommangel** – der wahrscheinlichste Grund fürs Abstecken ohne Handgriff.
+  - `PowerWatch` tastet `PowerProbe` regelmäßig ab (Ruhe 15 s, während Laufwerksarbeit 2 s) und
+    hält die letzten 90 Messwerte im Ring.
+  - Beim unerwarteten Trennen wird der Ring ins Log geschrieben und eingeordnet: Trennung während
+    Lesen/Schubladenbewegung + hoher Entladestrom ⇒ „Verdacht auf Strommangel“.
+  - Zähler je Sitzung; ab dem zweiten Mal steht der Hinweis auf den aktiven USB-Hub dauerhaft im
+    Laufwerk-Screen.
+- 6.3 **Lesefehler bei zerkratzten Discs** – Leiter statt Abbruch.
+  - `drive::read`: Sektorleiter – direkt, Wiederholung mit Backoff, dann einmal weit weg lesen
+    (Kopf neu positionieren) und erneut versuchen. Erst danach gilt ein Sektor als verloren.
+  - `BadSectors` sammelt verlorene Sektoren zu Bereichen, wandert in `ReadStats`/`StreamStats`
+    und ins Log.
+  - `DiscStream` füllt weiter mit Nullen, aber gezählt und benannt; der Player zeigt die Zahl an.
+- 6.4 **Fortsetzen** – überlebt jetzt auch Abziehen und Prozesstod (Speichern bei `onStop`,
+  beim Trennen und weiterhin periodisch).
+- 6.5 **Hintergrund und Bildschirm aus** – Bildschirm-An/Aus wird geloggt, der Vordergrunddienst
+  überwacht sich selbst (Wachhund meldet Dienst ohne Wiedergabe) und gibt den Wakelock sicher frei.
+- 6.6 **Speicherverbrauch** – regelmäßige Speicherzeile (Java-Heap, Native-Heap, RSS, Blockcache),
+  und `onTrimMemory` schrumpft den Blockcache des Streams über `nativeStreamTrim`. Weil Androids
+  Trim-Stufen seit API 34 abgekündigt sind und ein modernes Android praktisch nur noch
+  `UI_HIDDEN` schickt, fragt die Wiedergabe zusätzlich alle 30 s selbst nach (`underPressure`).
+
+**Testkarte Phase 6** (Host-Tests laufen: `cargo test`, 83 grün; Gradle-Build und Lint ohne neue Funde)
+
+| # | Aktion | Erwartet | Log-Zeilen |
+|---|---|---|---|
+| 1 | Während die Disc analysiert wird oder ein Film läuft: **Kabel abziehen** | App meldet sofort „Laufwerk wurde getrennt“, keine Hängepartie, kein Nachzügler-Poll 12 s später | `Riegel zu: alle weiteren Kommandos schlagen sofort fehl` (genau **einmal**), danach `übersprungen: Gerät seit #… weg` nur noch auf Trace; `Stromverlauf vor dem Trennen`; **kein** `READ … endgültig fehlgeschlagen` im Dutzend |
+| 2 | Dasselbe, aber das Laufwerk fällt **von allein** weg (Strommangel, wie am 2026-09-22) | Roter Kasten „Stromversorgung“ oben im Laufwerk-Screen mit Hinweis auf den Hub | `Verdacht auf Strommangel (1. Mal)`, davor die 90 Messwerte mit `Last: Disc analysieren` bzw. `Last: Wiedergabe` |
+| 3 | Kabel abziehen, **während nichts läuft** (Laufwerk im Leerlauf) | Kein Strom-Kasten – das war ersichtlich die Hand am Kabel | `Kein Stromverdacht: das Laufwerk hatte nichts zu tun` |
+| 4 | **Zerkratzte/verschmutzte DVD** abspielen (notfalls eine mit Fingerabdrücken) | Film läuft weiter, stockt nur kurz; unter der Statuszeile steht „N Sektoren waren nicht lesbar“ | `Kopf neu positionieren und erneut versuchen`, dann entweder `im Anlauf 1 nach Neupositionierung doch noch gelesen` (gerettet) oder `endgültig verloren`; `verlorene Sektoren 12 Sektoren: 5000–5011` |
+| 5 | Film starten, **Bildschirm ausschalten**, 5 min warten, wieder an | Ton läuft durch, Bild kommt zurück | `Bildschirm aus: Wiedergabe PLAYING, … Wakelock true`, danach `Bildschirm an`; dazwischen `Speicher (Wiedergabe läuft seit …)` mit gleichbleibendem RSS |
+| 6 | Film starten, **App in den Hintergrund**, andere Apps öffnen bis Android Speicher braucht | Wiedergabe läuft weiter | `onTrimMemory(level=…)` bzw. `System meldet Speichernot`, dann `Blockcache verkleinert (…): Grenze 256 → … Blöcke` – und **keine** neuen Aussetzer in der Wiedergabezeile |
+| 7 | Film schauen, **App verlassen**, Wiedergabe beenden, Disc neu einlegen | „Fortsetzen?“ mit der Stelle von vorhin | `Fortsetzen-Punkt (App im Hintergrund): Titel …` |
+| 8 | Wiedergabe beenden, **Benachrichtigung prüfen** | Benachrichtigung und Wakelock verschwinden | `Wakelock freigegeben`; falls der Dienst doch hängen bleibt: `Wachhund: Dienst läuft, aber Wiedergabe ist IDLE` |
 
 ### Später (nicht im aktuellen Fokus)
 - **Kopieren:** Titel → Datei, nach dem Muster von HandBrake/libdvdread. Hinweis: In Deutschland deckt §53 UrhG (Privatkopie) keine Kopie, für die CSS umgangen werden muss (§95a). Die Kopierfunktion sollte daher zunächst auf ungeschützte Discs beschränkt sein. Die Entscheidung liegt bei dir.

@@ -171,12 +171,32 @@ pub extern "system" fn Java_de_ble1st_silberling_NativeBridge_nativeDriveListing
     })
 }
 
+/// Phase 5: IFO analysis with libdvdread (titles, chapters, languages, menus) plus a full IFO
+/// dump into the log.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_de_ble1st_silberling_NativeBridge_nativeDriveAnalyze<'l>(mut env: JNIEnv<'l>, _class: JClass<'l>, handle: jlong) -> jstring {
+    drive_call(&mut env, "nativeDriveAnalyze", handle, |d| {
+        let result = crate::dvdread::analyze(d, true);
+        info!("Lesestatistik nach Analyse: {:?}", d.read_stats());
+        match result {
+            Ok(info) => ok(&info),
+            Err(e) => err(&e.message, e.disconnected),
+        }
+    })
+}
+
+/// `kbps <= 0` = back to maximum / drive defaults.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_de_ble1st_silberling_NativeBridge_nativeDriveSetSpeed<'l>(mut env: JNIEnv<'l>, _class: JClass<'l>, handle: jlong, kbps: jint) -> jstring {
+    drive_call(&mut env, "nativeDriveSetSpeed", handle, |d| ok(&d.set_read_speed((kbps > 0).then_some(kbps as u32))))
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_de_ble1st_silberling_NativeBridge_nativeDriveReadTest<'l>(mut env: JNIEnv<'l>, _class: JClass<'l>, handle: jlong) -> jstring {
     drive_call(&mut env, "nativeDriveReadTest", handle, |d| {
         let listing = crate::dvd::list(d).map_err(|e| warn!("Lesetest ohne Dateiliste: {e}")).ok();
         let (keys, css_error) = match &listing {
-            Some(l) => match crate::css::ensure_keys(d, &crate::dvd::vob_files(l)) {
+            Some(l) => match crate::css::ensure_keys(d, &crate::dvd::vob_files(l), &l.logical_volume_id) {
                 Ok(k) => (k, None),
                 Err(e) if e.is_disconnected() => return err(&e.hint(), true),
                 Err(e) => {

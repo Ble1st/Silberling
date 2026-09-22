@@ -19,7 +19,7 @@ use serde::Serialize;
 
 use crate::css::CssKeys;
 use crate::source::css::{CssStats, descramble};
-use crate::source::{ReadError, SECTOR, SectorSource};
+use crate::source::{BadSectors, ReadError, SECTOR, SectorSource};
 
 pub type SharedSource = Arc<Mutex<dyn SectorSource + Send>>;
 
@@ -44,9 +44,15 @@ pub struct StreamStats {
     pub prefetch_ms: f64,
     pub read_errors: u64,
     pub zero_filled_sectors: u64,
+    /// Which sectors were lost, as ranges (Phase 6.3).
+    pub bad: BadSectors,
     pub seeks: u64,
     pub css: CssStats,
     pub ahead_blocks: u32,
+    /// Blocks currently held in the cache, and the cap they are held to (Phase 6.6).
+    pub cached_blocks: usize,
+    pub cache_limit: usize,
+    pub trims: u64,
 }
 
 enum Slot {
@@ -63,6 +69,8 @@ struct State {
     closed: bool,
     /// Set by a disconnect: every further read fails.
     dead: Option<ReadError>,
+    /// Current cap on cached blocks; [trim] lowers it when Android asks for memory back.
+    cache_limit: usize,
     stats: StreamStats,
     window_bytes: u64,
     window_started: Instant,
@@ -104,6 +112,7 @@ impl DiscStream {
                 position: None,
                 closed: false,
                 dead: None,
+                cache_limit: CACHE_BLOCKS,
                 stats: StreamStats::default(),
                 window_bytes: 0,
                 window_started: Instant::now(),
@@ -128,7 +137,31 @@ impl DiscStream {
         let st = self.shared.lock();
         let mut s = st.stats.clone();
         s.ahead_blocks = ahead(&st);
+        s.cached_blocks = st.blocks.len();
+        s.cache_limit = st.cache_limit;
         s
+    }
+
+    /// Android wants memory back (Phase 6.6). `keep_mib` is the budget the cache may still use;
+    /// everything above it is dropped, except the read-ahead window, without which playback
+    /// would stutter — so the floor is [AHEAD_BLOCKS] + 1 blocks (≈ 3 MiB).
+    pub fn trim(&self, keep_mib: usize, why: &str) {
+        // The block being read plus its whole read-ahead window: below that, playback stutters.
+        let floor = AHEAD_BLOCKS as usize + 2;
+        let want = (keep_mib * 1_048_576 / BLOCK_BYTES).max(floor);
+        let mut st = self.shared.lock();
+        let before = st.blocks.len();
+        let before_limit = st.cache_limit;
+        st.cache_limit = want.min(CACHE_BLOCKS);
+        evict(&mut st);
+        st.stats.trims += 1;
+        info!(
+            "Blockcache verkleinert ({why}): Grenze {before_limit} → {} Blöcke, {before} → {} Blöcke gehalten ({:.1} → {:.1} MiB)",
+            st.cache_limit,
+            st.blocks.len(),
+            before as f64 * BLOCK_BYTES as f64 / 1_048_576.0,
+            st.blocks.len() as f64 * BLOCK_BYTES as f64 / 1_048_576.0
+        );
     }
 
     /// Fills `out` from byte `offset`; returns the number of bytes (short only at the end).
@@ -161,7 +194,7 @@ impl DiscStream {
             let secs = st.window_started.elapsed().as_secs_f64();
             let ahead = ahead(&st);
             info!(
-                "Wiedergabe „{}“: {:.2} MiB/s an VLC, Vorrat {} Blöcke ({:.1} MiB), Treffer {}/{} Blöcke, Aussetzer {} ({:.0} ms, max {:.0} ms), vorgelesen {}, Lesefehler {}, CSS entschlüsselt {}",
+                "Wiedergabe „{}“: {:.2} MiB/s an VLC, Vorrat {} Blöcke ({:.1} MiB), Treffer {}/{} Blöcke, Aussetzer {} ({:.0} ms, max {:.0} ms), vorgelesen {}, Lesefehler {}, CSS entschlüsselt {}, Cache {}/{} Blöcke, verlorene Sektoren {}",
                 self.shared.label,
                 st.window_bytes as f64 / 1_048_576.0 / secs.max(0.001),
                 ahead,
@@ -173,7 +206,10 @@ impl DiscStream {
                 st.stats.max_stall_ms,
                 st.stats.prefetched,
                 st.stats.read_errors,
-                st.stats.css.descrambled
+                st.stats.css.descrambled,
+                st.blocks.len(),
+                st.cache_limit,
+                st.stats.bad.describe()
             );
             st.window_bytes = 0;
             st.window_started = Instant::now();
@@ -315,27 +351,42 @@ impl Shared {
                 Ok(()) => Ok(()),
                 Err(e @ (ReadError::Disconnected | ReadError::NotReady { .. })) => Err(e),
                 Err(e) => {
-                    warn!("Stream: Block {b} (Sektor {lba}+{count}) nicht lesbar: {e} – lese einzeln");
+                    warn!("Stream: Block {b} (Sektor {lba}+{count}) nicht lesbar: {e} – lese einzeln mit Rettungsleiter");
+                    let started = Instant::now();
                     let mut zeroed = 0;
+                    let mut lost = Vec::new();
                     for i in 0..count {
                         let s = &mut data[i as usize * SECTOR..(i as usize + 1) * SECTOR];
-                        let ok = src.read(lba + i, 1, s).or_else(|_| src.read(lba + i, 1, s));
-                        match ok {
+                        match src.read_recovering(lba + i, s) {
                             Ok(()) => {}
                             Err(ReadError::Disconnected) => return Err(ReadError::Disconnected),
                             Err(e) => {
                                 s.fill(0);
                                 zeroed += 1;
+                                lost.push(lba + i);
                                 debug!("Stream: Sektor {} → Nullen ({e})", lba + i);
                             }
                         }
                     }
-                    if zeroed > 0 {
-                        warn!("Stream: {zeroed} Sektoren ab {lba} unlesbar, als Nullen geliefert");
-                    }
                     let mut st = self.lock();
                     st.stats.read_errors += 1;
                     st.stats.zero_filled_sectors += zeroed;
+                    for &s in &lost {
+                        st.stats.bad.add(s);
+                    }
+                    if zeroed > 0 {
+                        warn!(
+                            "Stream: {zeroed} von {count} Sektoren ab {lba} unlesbar, als Nullen geliefert ({:.0} ms für den Block). \
+                             Verloren insgesamt: {}",
+                            started.elapsed().as_secs_f64() * 1000.0,
+                            st.stats.bad.describe()
+                        );
+                    } else {
+                        info!(
+                            "Stream: Block {b} einzeln vollständig gerettet ({count} Sektoren, {:.0} ms)",
+                            started.elapsed().as_secs_f64() * 1000.0
+                        );
+                    }
                     Ok(())
                 }
             }
@@ -368,7 +419,7 @@ fn touch(st: &mut State, b: u32) {
 }
 
 fn evict(st: &mut State) {
-    while st.lru.len() > CACHE_BLOCKS {
+    while st.lru.len() > st.cache_limit {
         // Never evict what lies directly ahead of the reader.
         let keep = |b: u32| st.position.is_some_and(|p| b > p && b <= p + AHEAD_BLOCKS);
         let Some(i) = st.lru.iter().position(|&b| !keep(b)) else { break };
@@ -472,6 +523,47 @@ mod tests {
         assert!(buf[SECTOR..2 * SECTOR].iter().all(|&b| b == 0));
         assert!(buf[2 * SECTOR..].iter().all(|&b| b == 0xAA));
         assert_eq!(s.stats().zero_filled_sectors, 1);
+        s.close();
+    }
+
+    #[test]
+    fn scratched_sector_is_zero_filled_and_named() {
+        let mut mem = MemSource::new(vec![0xAAu8; 64 * SECTOR]);
+        mem.failing.insert(40, u32::MAX);
+        let src: SharedSource = Arc::new(Mutex::new(mem));
+        let mut s = DiscStream::open("test", src, None, 64);
+        let mut buf = vec![0u8; SECTOR * 3];
+        s.read_at(39 * SECTOR as u64, &mut buf).unwrap();
+        assert!(buf[..SECTOR].iter().all(|&b| b == 0xAA), "Nachbar vor dem Kratzer bleibt lesbar");
+        assert!(buf[SECTOR..2 * SECTOR].iter().all(|&b| b == 0), "der Kratzer kommt als Nullen");
+        assert!(buf[2 * SECTOR..].iter().all(|&b| b == 0xAA), "Nachbar dahinter bleibt lesbar");
+        let st = s.stats();
+        assert_eq!(st.zero_filled_sectors, 1);
+        assert_eq!(st.bad.ranges, vec![(40, 1)]);
+        assert_eq!(st.bad.describe(), "1 Sektoren: 40");
+        s.close();
+    }
+
+    #[test]
+    fn trim_shrinks_the_cache_but_keeps_the_read_ahead() {
+        let mut s = stream(4000);
+        let mut buf = vec![0u8; 4096];
+        // Fill the cache well past the trim target.
+        for i in 0..100u64 {
+            s.read_at(i * BLOCK_BYTES as u64, &mut buf).unwrap();
+        }
+        assert!(s.stats().cached_blocks > AHEAD_BLOCKS as usize, "{:?}", s.stats());
+        let before = s.stats().cached_blocks;
+        s.trim(1, "Test");
+        let st = s.stats();
+        assert_eq!(st.cache_limit, AHEAD_BLOCKS as usize + 2, "unter den Vorrat wird nie getrimmt");
+        assert!(st.cached_blocks < before, "{before} → {st:?}");
+        // The read-ahead window is never evicted, so the floor may stand one block above the cap.
+        assert!(st.cached_blocks <= st.cache_limit + 1, "{st:?}");
+        assert_eq!(st.trims, 1);
+        // Playback still works afterwards.
+        s.read_at(0, &mut buf).unwrap();
+        assert_eq!(buf[..10], expected(4000, 0, 10)[..]);
         s.close();
     }
 }

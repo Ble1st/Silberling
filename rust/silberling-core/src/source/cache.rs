@@ -21,6 +21,8 @@ pub struct CacheStats {
     pub misses: u64,
     pub fallbacks: u64,
     pub sectors_fetched: u64,
+    /// Reads that deliberately bypassed the cache ([CachedSource::read_uncached]).
+    pub direct: u64,
 }
 
 struct Block {
@@ -44,6 +46,14 @@ impl<'a> CachedSource<'a> {
 
     pub fn stats(&self) -> &CacheStats {
         &self.stats
+    }
+
+    /// Reads exactly the requested sectors, past the cache. For lone sectors inside otherwise
+    /// scrambled areas (menu NAV packs): a whole block would only be refused with 6F/03 first.
+    pub fn read_uncached(&mut self, lba: u32, count: u32, buf: &mut [u8]) -> Result<(), ReadError> {
+        self.stats.direct += 1;
+        trace!("Cache: direkt {lba}+{count} (am Cache vorbei)");
+        self.inner.read(lba, count, buf)
     }
 
     fn load_block(&mut self, block_first: u32) -> Result<usize, ReadError> {
@@ -106,6 +116,26 @@ impl SectorSource for CachedSource<'_> {
             done += within_block;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests_direct {
+    use super::super::mem::MemSource;
+    use super::*;
+
+    #[test]
+    fn uncached_read_skips_the_block() {
+        let mut mem = MemSource::new((0..64 * SECTOR).map(|i| (i / SECTOR) as u8).collect());
+        let mut c = CachedSource::new(&mut mem, 4);
+        let mut buf = vec![0u8; SECTOR];
+        c.read_uncached(40, 1, &mut buf).expect("direkt");
+        assert_eq!(buf[0], 40);
+        assert_eq!(c.stats().direct, 1);
+        assert_eq!(c.stats().misses, 0, "kein Block geladen");
+        // Afterwards the cache still works normally.
+        c.read(40, 1, &mut buf).expect("über Cache");
+        assert_eq!(c.stats().misses, 1);
     }
 }
 

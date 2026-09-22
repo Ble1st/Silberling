@@ -18,6 +18,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.core.view.isVisible
 import de.ble1st.silberling.NativeBridge
+import de.ble1st.silberling.log.MemoryReport
 import de.ble1st.silberling.log.SLog
 import de.ble1st.silberling.usb.DriveManager
 import de.ble1st.silberling.usb.DriveState
@@ -93,6 +94,8 @@ data class PlaybackState(
     /** Saved position for this disc, offered until accepted or dismissed. */
     val resume: ResumePoint? = null,
     val resumeTitleName: String? = null,
+    /** Sectors the disc would not give up, delivered as silence/blocks instead (Phase 6.3). */
+    val lostSectors: Long = 0,
 )
 
 /**
@@ -132,6 +135,10 @@ object PlaybackManager {
     /** Accepted resume point, applied once VLC is in that title and knows its length. */
     private var pendingResume: ResumePoint? = null
     private var pendingResumeSince = 0L
+    /** Title chosen in the title overview; applied as soon as VLC knows the title list. */
+    private var pendingTitle: Int? = null
+    private var pendingTitleSince = 0L
+    private var pendingTitleRequested = false
     private var statsTicks = 0
     private var focusRequest: AudioFocusRequest? = null
     private var resumeOnFocusGain = false
@@ -196,7 +203,8 @@ object PlaybackManager {
         }
     }
 
-    fun play(source: PlaybackSource) {
+    /** [startTitle]: TT_SRPT number from the title overview (= VLC title index); null = disc start / menu. */
+    fun play(source: PlaybackSource, startTitle: Int? = null) {
         val current = _state.value
         if (current.phase == Phase.OPENING || current.phase == Phase.PLAYING) {
             SLog.w(TAG, "UI: Abspielen ignoriert – Phase ${current.phase}")
@@ -206,7 +214,10 @@ object PlaybackManager {
             _state.value = PlaybackState(phase = Phase.ERROR, source = source, error = "Native Bibliothek nicht geladen")
             return
         }
-        SLog.i(TAG, "UI: Abspielen von ${source.label}")
+        SLog.i(TAG, "UI: Abspielen von ${source.label}" + (startTitle?.let { ", direkt Titel $it" } ?: ""))
+        pendingTitle = startTitle
+        pendingTitleSince = SystemClock.elapsedRealtime()
+        pendingTitleRequested = false
         _state.value = PlaybackState(phase = Phase.OPENING, source = source, step = "Disc vorbereiten (Dateiliste, CSS-Schlüssel) …")
         startedAt = SystemClock.elapsedRealtime()
         val gen = ++generation
@@ -274,8 +285,8 @@ object PlaybackManager {
             SLog.i(TAG, "MediaPlayer.play() für fd ${px.pfd.fd} aufgerufen")
             val key = "${info.title}|${info.size}"
             discKey = key
-            val saved = prefs.resume(key)
-            SLog.i(TAG, "Disc-Schlüssel „$key“, gespeicherter Punkt: $saved")
+            val saved = prefs.resume(key).takeIf { pendingTitle == null }
+            SLog.i(TAG, "Disc-Schlüssel „$key“, gespeicherter Punkt: $saved" + (pendingTitle?.let { " (nicht angeboten: Titel $it direkt gewählt)" } ?: ""))
             _state.update { it.copy(phase = Phase.PLAYING, step = null, resume = saved) }
             startStats()
             PlaybackService.start(app)
@@ -305,6 +316,7 @@ object PlaybackManager {
         stream = null
         discKey = null
         pendingResume = null
+        pendingTitle = null
         val src = _state.value.source
         SLog.i(TAG, "Wiedergabe stoppen: $reason (Player ${mp != null}, Proxy ${px != null}, lief ${(SystemClock.elapsedRealtime() - startedAt) / 1000} s)")
         _state.value = PlaybackState(phase = if (error != null) Phase.ERROR else Phase.IDLE, source = src, error = error)
@@ -452,6 +464,13 @@ object PlaybackManager {
         mp.setTime(r.timeMs, false)
     }
 
+    /**
+     * Phase 6.4: write the position right now, from outside — when the activity stops, when the
+     * drive vanishes, before anything that might be the last thing this process does. VLC's
+     * MediaPlayer is only safe to ask from the main thread, which is where all callers sit.
+     */
+    fun saveResumeNow(why: String) = saveResumePoint(why)
+
     private fun saveResumePoint(why: String) {
         val key = discKey ?: return
         val mp = player ?: return
@@ -459,9 +478,10 @@ object PlaybackManager {
         val time = runCatching { mp.time }.getOrDefault(-1)
         val len = runCatching { mp.length }.getOrDefault(-1)
         if (s.inMenu || s.title < 1 || time < 0 || pendingResume != null) return
-        if (len > 0 && time > len - 120_000) {
-            SLog.i(TAG, "Fortsetzen ($why): kurz vor Ende von Titel ${s.title} – Punkt gelöscht")
-            prefs.clearResume(key)
+        // „Kurz vor Ende“ sind die letzten 2 Minuten, bei kurzen Titeln nur das letzte Zehntel –
+        // sonst gilt ein 75-Sekunden-Bonustitel von der ersten Sekunde an als fast zu Ende.
+        if (len > 0 && time > len - minOf(120_000L, len / 10)) {
+            if (prefs.clearResume(key)) SLog.i(TAG, "Fortsetzen ($why): kurz vor Ende von Titel ${s.title} – Punkt gelöscht")
             return
         }
         if (time < 30_000) return
@@ -703,6 +723,25 @@ object PlaybackManager {
             it.copy(title = title, titles = names, inMenu = inMenu, chapter = mp.chapter, chapters = chapters, lengthMs = mp.length, chapterList = chapterList, resumeTitleName = resumeName)
         }
         if (pendingResume != null) applyPendingResume()
+        pendingTitle?.let { applyPendingTitle(mp, it, names.size) }
+    }
+
+    private fun applyPendingTitle(mp: MediaPlayer, wanted: Int, known: Int) {
+        when {
+            mp.title == wanted -> {
+                SLog.i(TAG, "Direktstart: Titel $wanted läuft (Länge ${mp.length} ms)")
+                pendingTitle = null
+            }
+            SystemClock.elapsedRealtime() - pendingTitleSince > 15_000 -> {
+                SLog.w(TAG, "Direktstart aufgegeben: Titel $wanted, VLC steht nach 15 s auf Titel ${mp.title} ($known Titel bekannt, Sprung angefordert: $pendingTitleRequested)")
+                pendingTitle = null
+            }
+            !pendingTitleRequested && known > wanted -> {
+                SLog.i(TAG, "Direktstart: VLC kennt $known Titel, springe von Titel ${mp.title} zu Titel $wanted")
+                pendingTitleRequested = true
+                mp.title = wanted
+            }
+        }
     }
 
     private fun refreshTracks() {
@@ -744,9 +783,27 @@ object PlaybackManager {
                         if (v.optLong("zero_filled_sectors") > 0) append(" · ${v.optLong("zero_filled_sectors")} unlesbar")
                     }
                 }.getOrNull()
-                _state.update { it.copy(stats = line) }
+                val lost = runCatching {
+                    JSONObject(json ?: return@runCatching 0L).optJSONObject("value")?.optJSONObject("bad")?.optLong("total") ?: 0L
+                }.getOrDefault(0L)
+                _state.update { it.copy(stats = line, lostSectors = lost) }
                 refreshNav()
-                if (++statsTicks % 10 == 0) saveResumePoint("periodisch")
+                statsTicks++
+                if (statsTicks % 10 == 0) saveResumePoint("periodisch")
+                // Phase 6.6: the block cache, VLC's decoders and the surfaces all sit in native
+                // memory, so a long film is the case where a leak would show up.
+                if (statsTicks % 30 == 0) {
+                    MemoryReport.log(app, "Wiedergabe läuft seit $statsTicks s")
+                    // onTrimMemory no longer reports pressure reliably (deprecated since API 34),
+                    // so we ask the system ourselves and give the block cache back in time.
+                    if (MemoryReport.underPressure(app) && NativeBridge.isLoaded) {
+                        SLog.w(TAG, "System meldet Speichernot – Blockcache wird verkleinert")
+                        withContext(Dispatchers.IO) {
+                            runCatching { NativeBridge.nativeStreamTrim(4, "Speichernot während der Wiedergabe") }
+                                .onFailure { SLog.w(TAG, "nativeStreamTrim fehlgeschlagen: ${it.message}") }
+                        }
+                    }
+                }
             }
         }
     }

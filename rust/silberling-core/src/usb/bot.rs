@@ -112,6 +112,8 @@ pub struct BotStats {
     pub early_csw: u64,
     pub reset_recoveries: u64,
     pub transport_errors: u64,
+    /// Commands not even attempted because the device was already gone (Phase 6.1).
+    pub skipped_after_gone: u64,
     pub bytes_in: u64,
     pub bytes_out: u64,
 }
@@ -157,11 +159,20 @@ pub struct Bot<I: UsbIo> {
     lun: u8,
     next_tag: u32,
     stats: BotStats,
+    /// Latch (Phase 6.1): the tag of the command that first saw the device vanish. Once set,
+    /// every further command fails instantly instead of running into another timeout — after an
+    /// unplug there can be dozens of them queued (read-ahead, status poll, analysis).
+    gone_at_tag: Option<u32>,
 }
 
 impl<I: UsbIo> Bot<I> {
     pub fn new(io: I, ep: BotEndpoints) -> Self {
-        Bot { io, ep, lun: 0, next_tag: 1, stats: BotStats::default() }
+        Bot { io, ep, lun: 0, next_tag: 1, stats: BotStats::default(), gone_at_tag: None }
+    }
+
+    /// True once the device has vanished from the bus; nothing will work again on this handle.
+    pub fn is_gone(&self) -> bool {
+        self.gone_at_tag.is_some()
     }
 
     pub fn io(&self) -> &I {
@@ -209,6 +220,13 @@ impl<I: UsbIo> Bot<I> {
     pub fn execute(&mut self, name: &str, cdb: &[u8], data: DataPhase<'_>, timeout: Duration, quiet: bool) -> Result<Completed, BotError> {
         let summary_level = if quiet { Level::Trace } else { Level::Debug };
         let started = Instant::now();
+        if let Some(first) = self.gone_at_tag {
+            self.stats.skipped_after_gone += 1;
+            let text = format!("{name} übersprungen: Gerät seit #{first} weg ({}. übersprungenes Kommando)", self.stats.skipped_after_gone);
+            // Say it once at warn level, then stop shouting: after an unplug this can be dozens.
+            log!(if self.stats.skipped_after_gone == 1 { Level::Warn } else { Level::Trace }, "{text}");
+            return Err(BotError::Usb { phase: Phase::Cbw, error: UsbError::Disconnected });
+        }
         let tag = self.next_tag;
         self.next_tag = self.next_tag.wrapping_add(1).max(1);
         self.stats.commands += 1;
@@ -365,14 +383,31 @@ impl<I: UsbIo> Bot<I> {
     fn transport_failure(&mut self, name: &str, tag: u32, err: BotError) -> BotError {
         self.stats.transport_errors += 1;
         if err.is_disconnected() {
-            warn!("#{tag} {name}: Gerät ist weg – keine Reset Recovery");
+            self.mark_gone(tag, name);
         } else if let Err(e) = self.reset_recovery(&format!("#{tag} {name}: {err}")) {
             warn!("#{tag} {name}: Reset Recovery fehlgeschlagen: {e}");
             if e == UsbError::Disconnected {
+                self.mark_gone(tag, name);
                 return BotError::Usb { phase: Phase::Cbw, error: UsbError::Disconnected };
             }
         }
         err
+    }
+
+    /// Closes the latch: the device is off the bus, nothing on this handle can work again.
+    fn mark_gone(&mut self, tag: u32, name: &str) {
+        if self.gone_at_tag.is_some() {
+            return;
+        }
+        self.gone_at_tag = Some(tag);
+        warn!(
+            "#{tag} {name}: Gerät ist weg – keine Reset Recovery. Riegel zu: alle weiteren Kommandos schlagen sofort fehl. \
+             Bilanz bis hierher: {} Kommandos, {} Transportfehler, {} Reset Recoveries, {:.1} MiB gelesen",
+            self.stats.commands,
+            self.stats.transport_errors,
+            self.stats.reset_recoveries,
+            self.stats.bytes_in as f64 / 1_048_576.0
+        );
     }
 
     /// BOT §5.3.4: Bulk-Only Mass Storage Reset, then Clear Halt on both bulk endpoints.
@@ -599,6 +634,24 @@ mod tests {
         let err = bot.execute("TEST UNIT READY", &[0; 6], DataPhase::None, T, false).unwrap_err();
         assert!(err.is_disconnected());
         assert_eq!(bot.stats().reset_recoveries, 0);
+    }
+
+    #[test]
+    fn latch_skips_every_command_after_a_disconnect() {
+        // Only one scripted step: any further transfer would panic on an empty script, which is
+        // exactly the point — the latch must not touch the device again (Phase 6.1).
+        let mut bot = Bot::new(FakeUsb::new(vec![Step::Out(Err(UsbError::Disconnected))]), EP);
+        assert!(!bot.is_gone());
+        assert!(bot.execute("TEST UNIT READY", &[0; 6], DataPhase::None, T, false).unwrap_err().is_disconnected());
+        assert!(bot.is_gone());
+        for _ in 0..5 {
+            let mut buf = [0u8; 36];
+            let err = bot.execute("INQUIRY", &INQUIRY, DataPhase::In(&mut buf), T, false).unwrap_err();
+            assert!(err.is_disconnected());
+        }
+        assert_eq!(bot.stats().skipped_after_gone, 5);
+        assert_eq!(bot.stats().commands, 1, "nur das erste Kommando ging wirklich raus");
+        assert_eq!(bot.io().remaining(), 0);
     }
 
     #[test]

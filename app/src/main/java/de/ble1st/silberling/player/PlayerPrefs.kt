@@ -55,11 +55,12 @@ class PlayerPrefs(context: Context) {
         prefs.edit { putString(KEY_RESUME + discKey, "${point.title};${point.timeMs};${point.chapter};${point.savedAt}") }
     }
 
-    fun clearResume(discKey: String) {
-        if (prefs.contains(KEY_RESUME + discKey)) {
-            prefs.edit { remove(KEY_RESUME + discKey) }
-            SLog.i(TAG, "Fortsetzen-Punkt für „$discKey“ gelöscht")
-        }
+    /** True when there was a point to delete. */
+    fun clearResume(discKey: String): Boolean {
+        if (!prefs.contains(KEY_RESUME + discKey)) return false
+        prefs.edit { remove(KEY_RESUME + discKey) }
+        SLog.i(TAG, "Fortsetzen-Punkt für „$discKey“ gelöscht")
+        return true
     }
 
     private companion object {

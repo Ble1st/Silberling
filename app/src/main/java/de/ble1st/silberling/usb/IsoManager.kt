@@ -24,6 +24,8 @@ data class IsoState(
     val sectors: Long? = null,
     val listing: DiscListing? = null,
     val readTest: ReadTestResult? = null,
+    val analysis: DiscAnalysis? = null,
+    val analysisError: String? = null,
     val error: String? = null,
     val busy: String? = null,
 )
@@ -104,10 +106,36 @@ object IsoManager {
                 is NativeResult.Ok -> {
                     SLog.i(TAG, "ISO-Dateiliste: „${result.value.title}“, ${result.value.files.size} Dateien, ${result.value.warnings.size} Warnungen, $ms ms")
                     _state.update { it?.copy(busy = null, listing = result.value) }
+                    if (result.value.hasVideoTs) analyze()
                 }
                 is NativeResult.Err -> {
                     SLog.w(TAG, "ISO-Dateiliste fehlgeschlagen nach $ms ms: ${result.message}")
                     _state.update { it?.copy(busy = null, error = result.message) }
+                }
+            }
+        }
+    }
+
+    fun analyze() {
+        val current = _state.value ?: return
+        val handle = current.handle ?: return
+        if (current.busy != null) return
+        SLog.i(TAG, "ISO wird analysiert (IFO via libdvdread)")
+        _state.update { it?.copy(busy = "Disc analysieren", analysisError = null) }
+        scope.launch {
+            val started = SystemClock.elapsedRealtime()
+            val result = withContext(nativeDispatcher) { parseEnvelope(NativeBridge.nativeIsoAnalyze(handle)) { DiscAnalysis.from(it as JSONObject) } }
+            val ms = SystemClock.elapsedRealtime() - started
+            if (_state.value?.handle != handle) return@launch
+            when (result) {
+                is NativeResult.Ok -> {
+                    val a = result.value
+                    SLog.i(TAG, "ISO-Analyse: ${a.titles.size} Titel, Haupttitel ${a.mainTitle}, Regionen ${a.regions}, $ms ms")
+                    _state.update { it?.copy(busy = null, analysis = a) }
+                }
+                is NativeResult.Err -> {
+                    SLog.w(TAG, "ISO-Analyse fehlgeschlagen nach $ms ms: ${result.message}")
+                    _state.update { it?.copy(busy = null, analysisError = result.message) }
                 }
             }
         }

@@ -84,6 +84,14 @@ pub extern "system" fn Java_de_ble1st_silberling_NativeBridge_nativeIsoListing<'
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_de_ble1st_silberling_NativeBridge_nativeIsoAnalyze<'l>(mut env: JNIEnv<'l>, _class: JClass<'l>, handle: jlong) -> jstring {
+    iso_call(&mut env, "nativeIsoAnalyze", handle, |iso| match crate::dvdread::analyze(iso, true) {
+        Ok(info) => json!({ "ok": true, "value": info }).to_string(),
+        Err(e) => err(&e.message),
+    })
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_de_ble1st_silberling_NativeBridge_nativeIsoReadTest<'l>(mut env: JNIEnv<'l>, _class: JClass<'l>, handle: jlong) -> jstring {
     iso_call(&mut env, "nativeIsoReadTest", handle, |iso| {
         let listing = crate::dvd::list(iso).ok();

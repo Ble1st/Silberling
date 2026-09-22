@@ -6,8 +6,13 @@
 mod crash;
 mod file_sink;
 mod format;
+
+/// Local wall-clock time as `YYYY-MM-DD hh:mm:ss`.
+pub fn now_string() -> String {
+    format::WallClock::now().date_time()
+}
 mod platform;
-mod stdio;
+pub mod stdio;
 
 use std::borrow::Cow;
 use std::io;
@@ -17,6 +22,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 pub use file_sink::{FileSink, PART_MAX_BYTES};
+pub use stdio::capture_stdout;
 
 const PRUNE_KEEP_FILES: usize = 60;
 const PRUNE_MAX_TOTAL_BYTES: u64 = 300 * 1024 * 1024;

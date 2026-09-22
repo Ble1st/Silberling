@@ -3,18 +3,23 @@ package de.ble1st.silberling
 import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import android.util.Rational
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.lifecycleScope
 import de.ble1st.silberling.log.SLog
 import de.ble1st.silberling.player.PlaybackManager
 import de.ble1st.silberling.player.PlayerUi
 import de.ble1st.silberling.ui.nav.AppScaffold
 import de.ble1st.silberling.ui.theme.SilberlingTheme
 import de.ble1st.silberling.usb.DriveManager
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -28,6 +33,23 @@ class MainActivity : ComponentActivity() {
                 AppScaffold()
             }
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Android 12+: the system itself animates into PiP on the home gesture while a film
+            // runs – smoother than entering it from onUserLeaveHint.
+            lifecycleScope.launch {
+                PlaybackManager.state.map { PlaybackManager.canEnterPip() }.distinctUntilChanged().collect { eligible ->
+                    val ok = runCatching { setPictureInPictureParams(pipParams(autoEnter = eligible)) }
+                        .onFailure { SLog.w(TAG, "setPictureInPictureParams: ${it.message}") }.isSuccess
+                    SLog.i(TAG, "Bild im Bild automatisch: $eligible (gesetzt: $ok)")
+                }
+            }
+        }
+    }
+
+    private fun pipParams(autoEnter: Boolean): PictureInPictureParams {
+        val b = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) b.setAutoEnterEnabled(autoEnter).setSeamlessResizeEnabled(true)
+        return b.build()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -52,10 +74,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            SLog.d(TAG, "onUserLeaveHint: Bild im Bild übernimmt das System (Auto-Enter: ${PlaybackManager.canEnterPip()})")
+            return
+        }
         if (PlaybackManager.canEnterPip()) {
             SLog.i(TAG, "App wird verlassen während ein Film läuft → Bild im Bild")
             val ok = runCatching {
-                enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
+                enterPictureInPictureMode(pipParams(autoEnter = false))
             }.onFailure { SLog.w(TAG, "Bild im Bild nicht möglich: ${it.message}") }.getOrDefault(false)
             SLog.i(TAG, "enterPictureInPictureMode → $ok")
         }
@@ -74,7 +100,11 @@ class MainActivity : ComponentActivity() {
         if (isInPictureInPictureMode) {
             SLog.i(TAG, "Bild-im-Bild-Fenster geschlossen → Wiedergabe endet")
             PlaybackManager.stop("Bild im Bild geschlossen")
+            return
         }
+        // Phase 6.4: from here on Android may kill the process at any time without telling us,
+        // so the position is written now rather than waiting for the next periodic save.
+        PlaybackManager.saveResumeNow("App im Hintergrund")
     }
 
     companion object {

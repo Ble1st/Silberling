@@ -79,6 +79,13 @@ pub extern "system" fn Java_de_ble1st_silberling_NativeBridge_nativeLog<'l>(
     guard("nativeLog", (), || logging::write(level, &module, Some(&thread), Some(tid), &message));
 }
 
+/// Directory for the per-disc CSS title-key cache (`files/css-keys`).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_de_ble1st_silberling_NativeBridge_nativeSetKeyCacheDir<'l>(mut env: JNIEnv<'l>, _class: JClass<'l>, dir: JString<'l>) {
+    let dir = read_string(&mut env, &dir);
+    guard("nativeSetKeyCacheDir", (), || crate::css::keycache::set_dir(Path::new(&dir)));
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_de_ble1st_silberling_NativeBridge_nativeSetLevel<'l>(_env: JNIEnv<'l>, _class: JClass<'l>, level: jint) {
     guard("nativeSetLevel", (), || logging::set_level(Level::from_i32(level)));

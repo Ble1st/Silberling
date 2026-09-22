@@ -12,7 +12,7 @@ use serde::Serialize;
 use super::{CmdError, Drive, T_NORMAL};
 use crate::scsi::cdb;
 use crate::scsi::mmc;
-use crate::source::{ReadError, SECTOR, SectorSource};
+use crate::source::{BadSectors, ReadError, SECTOR, SectorSource};
 use crate::usb::UsbIo;
 use crate::usb::bot::DataPhase;
 
@@ -32,6 +32,8 @@ pub struct ReadStats {
     pub scrambled_refusals: u64,
     pub busy_ms: f64,
     pub max_command_ms: f64,
+    /// Sectors a medium error cost us, as ranges (Phase 6.3).
+    pub bad: BadSectors,
     #[serde(skip)]
     last_log: Option<Instant>,
     #[serde(skip)]
@@ -51,6 +53,7 @@ impl Default for ReadStats {
             scrambled_refusals: 0,
             busy_ms: 0.0,
             max_command_ms: 0.0,
+            bad: BadSectors::default(),
             last_log: None,
             sectors_at_last_log: 0,
             busy_at_last_log: 0.0,
@@ -171,7 +174,21 @@ impl<I: UsbIo> Drive<I> {
                 Some(&wait) if retryable => wait,
                 _ => {
                     self.read_stats.errors += 1;
-                    warn!("READ {lba}+{count} endgültig fehlgeschlagen nach {} Versuch(en): {err}", attempt + 1);
+                    // Only a failed single-sector read names a bad sector. A failed 32-sector
+                    // chunk says nothing about which of them is bad — the caller re-reads it
+                    // sector by sector (DiscStream, read_recovering) and those land here.
+                    if let ReadError::Medium { .. } = read_err
+                        && count == 1
+                    {
+                        self.read_stats.bad.add(lba);
+                        warn!(
+                            "READ {lba}+{count} endgültig fehlgeschlagen nach {} Versuch(en): {err}. Schlechte Sektoren bisher: {}",
+                            attempt + 1,
+                            self.read_stats.bad.describe()
+                        );
+                    } else {
+                        warn!("READ {lba}+{count} endgültig fehlgeschlagen nach {} Versuch(en): {err}", attempt + 1);
+                    }
                     return Err(read_err);
                 }
             };

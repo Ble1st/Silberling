@@ -60,6 +60,15 @@ object NativeBridge {
     /** Throughput / encryption read test ({regions, stats}). */
     @JvmStatic external fun nativeDriveReadTest(handle: Long): String?
 
+    /** Full IFO analysis via libdvdread (DiscInfo JSON); also dumps every IFO into the log. */
+    @JvmStatic external fun nativeDriveAnalyze(handle: Long): String?
+
+    /** SET STREAMING / SET CD SPEED; kbps <= 0 = back to maximum (SpeedReport JSON). */
+    @JvmStatic external fun nativeDriveSetSpeed(handle: Long, kbps: Int): String?
+
+    /** Directory for the per-disc CSS title-key cache. */
+    @JvmStatic external fun nativeSetKeyCacheDir(dir: String)
+
     // --- ISO image source (see jni_iso.rs). The fd is detached and owned by Rust afterwards. ---
 
     @JvmStatic external fun nativeIsoOpen(fd: Int, label: String): String?
@@ -69,6 +78,8 @@ object NativeBridge {
     @JvmStatic external fun nativeIsoListing(handle: Long): String?
 
     @JvmStatic external fun nativeIsoReadTest(handle: Long): String?
+
+    @JvmStatic external fun nativeIsoAnalyze(handle: Long): String?
 
     // --- Playback stream (see jni_stream.rs): the disc as a seekable byte stream for libVLC. ---
 
@@ -81,6 +92,9 @@ object NativeBridge {
     @JvmStatic external fun nativeStreamRead(handle: Long, offset: Long, size: Int, buf: ByteArray): Int
 
     @JvmStatic external fun nativeStreamStats(handle: Long): String?
+
+    /** Shrinks every open stream's block cache to [keepMib] (Phase 6.6, called from onTrimMemory). */
+    @JvmStatic external fun nativeStreamTrim(keepMib: Int, why: String)
 
     @JvmStatic external fun nativeStreamClose(handle: Long)
 

@@ -37,6 +37,11 @@ impl WallClock {
             millis: (ts.tv_nsec / 1_000_000) as u32,
         }
     }
+
+    /// `2026-09-21 14:03:22`, local time.
+    pub fn date_time(&self) -> String {
+        format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", self.year, self.month, self.day, self.hour, self.minute, self.second)
+    }
 }
 
 pub fn prefix(clock: &WallClock, since_start: Duration, level: Level, tid: i32, thread: &str, module: &str) -> String {

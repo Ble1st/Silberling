@@ -17,6 +17,11 @@ pub const SEND_KEY: u8 = 0xA3;
 pub const REPORT_KEY: u8 = 0xA4;
 pub const READ_DVD_STRUCTURE: u8 = 0xAD;
 pub const MECHANISM_STATUS: u8 = 0xBD;
+pub const SET_STREAMING: u8 = 0xB6;
+pub const SET_CD_SPEED: u8 = 0xBB;
+
+/// DVD 1x in kB/s (1000 bytes) as MMC counts drive speeds.
+pub const DVD_1X_KBPS: u32 = 1385;
 
 pub fn test_unit_ready() -> [u8; 6] {
     [TEST_UNIT_READY, 0, 0, 0, 0, 0]
@@ -131,6 +136,33 @@ pub fn send_key(format: u8, agid: u8, len: u16) -> [u8; 12] {
     [SEND_KEY, 0, 0, 0, 0, 0, 0, 0, l_hi, l_lo, ((agid & 0x03) << 6) | (format & 0x3F), 0]
 }
 
+/// SET STREAMING (MMC-6 6.47) with one performance descriptor (type 0, 28 bytes).
+pub fn set_streaming(len: u16) -> [u8; 12] {
+    let [l_hi, l_lo] = len.to_be_bytes();
+    [SET_STREAMING, 0, 0, 0, 0, 0, 0, 0, 0, l_hi, l_lo, 0]
+}
+
+/// Performance descriptor for SET STREAMING: read `kbps` kB per second over `start..=end`.
+/// `restore_defaults` sets RDD, which makes the drive drop all streaming settings.
+pub fn performance_descriptor(start: u32, end: u32, kbps: u32, restore_defaults: bool) -> [u8; 28] {
+    let mut d = [0u8; 28];
+    d[0] = if restore_defaults { 0x04 } else { 0 };
+    d[4..8].copy_from_slice(&start.to_be_bytes());
+    d[8..12].copy_from_slice(&end.to_be_bytes());
+    d[12..16].copy_from_slice(&kbps.to_be_bytes()); // read size (kB) …
+    d[16..20].copy_from_slice(&1000u32.to_be_bytes()); // … per 1000 ms
+    d[20..24].copy_from_slice(&kbps.to_be_bytes());
+    d[24..28].copy_from_slice(&1000u32.to_be_bytes());
+    d
+}
+
+/// SET CD SPEED (MMC-6 6.43); 0xFFFF = as fast as possible. Many DVD drives apply it to DVDs too.
+pub fn set_cd_speed(read_kbps: u16, write_kbps: u16) -> [u8; 12] {
+    let [r_hi, r_lo] = read_kbps.to_be_bytes();
+    let [w_hi, w_lo] = write_kbps.to_be_bytes();
+    [SET_CD_SPEED, 0, r_hi, r_lo, w_hi, w_lo, 0, 0, 0, 0, 0, 0]
+}
+
 pub fn opcode_name(opcode: u8) -> &'static str {
     match opcode {
         TEST_UNIT_READY => "TEST UNIT READY",
@@ -150,6 +182,8 @@ pub fn opcode_name(opcode: u8) -> &'static str {
         REPORT_KEY => "REPORT KEY",
         READ_DVD_STRUCTURE => "READ DVD STRUCTURE",
         MECHANISM_STATUS => "MECHANISM STATUS",
+        SET_STREAMING => "SET STREAMING",
+        SET_CD_SPEED => "SET CD SPEED",
         _ => "?",
     }
 }
@@ -174,5 +208,17 @@ mod tests {
         assert_eq!(read_dvd_structure(1, 0, 8)[7], 1);
         assert_eq!(read_10(0x0102_0304, 32), [0x28, 0, 1, 2, 3, 4, 0, 0, 32, 0]);
         assert_eq!(read_12(5, 0x10000)[6..10], [0, 1, 0, 0]);
+    }
+
+    #[test]
+    fn speed_commands() {
+        assert_eq!(set_streaming(28), [0xB6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0]);
+        assert_eq!(set_cd_speed(5540, 0xFFFF), [0xBB, 0, 0x15, 0xA4, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0]);
+        let d = performance_descriptor(0, 0x0022_0000, 5540, false);
+        assert_eq!(d[0], 0);
+        assert_eq!(d[8..12], [0, 0x22, 0, 0]);
+        assert_eq!(d[12..16], 5540u32.to_be_bytes());
+        assert_eq!(d[16..20], 1000u32.to_be_bytes());
+        assert_eq!(performance_descriptor(0, 0, 0, true)[0], 0x04);
     }
 }

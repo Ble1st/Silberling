@@ -28,6 +28,8 @@ fn err(message: &str, disconnected: bool) -> String {
     json!({ "ok": false, "error": message, "disconnected": disconnected }).to_string()
 }
 
+const PLAYBACK_KBPS: u32 = 4 * crate::scsi::cdb::DVD_1X_KBPS;
+
 fn register(stream: DiscStream, title: &str, css: serde_json::Value) -> String {
     let size = stream.size_bytes();
     let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
@@ -53,14 +55,17 @@ pub extern "system" fn Java_de_ble1st_silberling_NativeBridge_nativeStreamOpenDr
             if !listing.has_video_ts {
                 return err("Keine Video-DVD (VIDEO_TS fehlt)", false);
             }
-            let keys = match crate::css::ensure_keys(&mut *d, &crate::dvd::vob_files(&listing)) {
+            let keys = match crate::css::ensure_keys(&mut *d, &crate::dvd::vob_files(&listing), &listing.logical_volume_id) {
                 Ok(k) => k,
                 Err(e) => return err(&e.hint(), e.is_disconnected()),
             };
+            // Playback needs ≈1.3x at most; 4x keeps the drive quiet with plenty of headroom.
+            let speed = d.set_read_speed(Some(PLAYBACK_KBPS));
+            info!("Wiedergabe-Drehzahl: {}", if speed.applied() { "gedrosselt auf 4x" } else { "Laufwerks-Standard (Vorgabe abgelehnt)" });
             let sectors = d.sector_count();
             (listing.logical_volume_id.clone(), keys, sectors, d.label().to_string())
         };
-        let css = keys.as_ref().map(|k| json!({ "disc_key_player": k.player_key, "titles": k.titles.len() })).unwrap_or(serde_json::Value::Null);
+        let css = keys.as_ref().map(|k| json!({ "disc_key_player": k.player_key, "titles": k.titles.len(), "from_cache": k.from_cache, "ms": k.ms })).unwrap_or(serde_json::Value::Null);
         let source: SharedSource = shared;
         let stream = DiscStream::open(&format!("Laufwerk „{label}“ / {title}"), source, keys, sectors);
         info!("Stream vorbereitet in {} ms", started.elapsed().as_millis());
@@ -146,6 +151,23 @@ pub extern "system" fn Java_de_ble1st_silberling_NativeBridge_nativeStreamStats<
         None => err("Stream nicht offen", false),
     });
     new_string_or_null(&mut env, &json)
+}
+
+/// Phase 6.6: Android asked for memory back. `keep_mib` is what the block cache may still use;
+/// `why` names the trim level for the log. Trims every open stream, since there is normally one.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_de_ble1st_silberling_NativeBridge_nativeStreamTrim<'l>(mut env: JNIEnv<'l>, _class: JClass<'l>, keep_mib: jint, why: jni::objects::JString<'l>) {
+    let reason = env.get_string(&why).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|_| "unbekannt".into());
+    guard("nativeStreamTrim", (), || {
+        let streams: Vec<Arc<DiscStream>> = registry().values().cloned().collect();
+        if streams.is_empty() {
+            debug!("nativeStreamTrim({keep_mib} MiB, {reason}): kein Stream offen");
+            return;
+        }
+        for s in streams {
+            s.trim(keep_mib.max(0) as usize, &reason);
+        }
+    });
 }
 
 #[unsafe(no_mangle)]
