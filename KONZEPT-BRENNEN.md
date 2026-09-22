@@ -1,0 +1,399 @@
+# Silberling – Konzept: Brennen (Phasen 7–9)
+
+Stand: 2026-09-22. Ergänzt `PLAN.md` (dort bisher nur ein Zweizeiler unter „Später“).
+Grundhaltung: **Brennen statt Kopieren** – und die Referenzen werden als *Spezifikation* gelesen,
+nicht abgeschrieben.
+
+---
+
+## 1. Abgrenzung: warum Brennen und nicht Kopieren
+
+Zwei verschiedene „Kopieren ist grenzwertig“, beide treffen zu:
+
+**Rechtlich (das wichtigere).** Eine gekaufte DVD ist CSS-geschützt. Für eine Kopie müsste der
+Schutz umgangen werden; § 95a UrhG verbietet das, und § 53 (Privatkopie) hebt das nicht auf. Die
+CSS-Entschlüsselung, die wir für die *Wiedergabe* bauen (flüchtig, im Speicher, nur für die
+Bildausgabe), ist etwas anderes als eine dauerhafte entschlüsselte Zweitfassung. Deshalb:
+
+- **Gebrannt wird nur Material, das du selbst einbringst**: eine ISO-Datei, ein VIDEO_TS-Ordner,
+  beliebige Dateien. Die App ist der Brenner, nicht die Quelle.
+- **Kein Pfad Disc → Disc.** Es gibt in der App keinen Knopf, der eine eingelegte Disc liest und
+  auf einen Rohling schreibt. Technisch wäre er ein Dreizeiler (zwei `SectorSource`), genau deshalb
+  wird er bewusst nicht gebaut.
+- **Ein Riegel im Code, nicht nur in der UI:** `burn::ImageSource` kann per Konstruktion kein
+  `Drive` sein (siehe 4.2). Wer das ändern will, muss den Typ ändern – das ist die Hürde, die ich
+  will.
+- Falls du später doch Disc → ISO für *unverschlüsselte* Discs willst (eigene Aufnahmen, alte
+  Selbstbrände, Datendiscs): das ist Phase 10, eigenständig, mit hartem Abbruch, sobald
+  `parse_dvd_copyright` CPST ≠ 0 meldet. Entscheidung liegt bei dir, ist hier nicht eingeplant.
+
+**Lizenzrechtlich (entschärft, aber Stilfrage).** libburn und dvdauthor sind GPLv2. Da
+libdvdread (ebenfalls GPLv2) bereits in `rust/third_party/` liegt und mitgebaut wird, wäre eine
+Übernahme lizenzkompatibel – es entsteht kein *neues* Problem. Trotzdem bleibt es bei der Leitplanke
+**Rust statt C**:
+
+- Aus den Referenzen werden **Tatsachen** übernommen: Opcodes, Bitlayouts, Reihenfolgen,
+  Laufwerks-Eigenheiten. Das sind keine urheberrechtlich geschützten Formulierungen, und es steht
+  ohnehin in MMC-6 (INCITS 468) und ECMA-267/272/349.
+- Übernommen wird **keine Codeform**. Wie bei CSS: eigenständige Rust-Umsetzung, die Referenz dient
+  als Gegenprobe („macht libburn das auch so?“).
+- Das ist nicht nur Hygiene: libburns Schreibpfad ist um 20 Jahre CD-Brenner-Praxis herumgebaut
+  (TAO, RAW, CUE-Sheets, BD). Wir brauchen **DVD, eine Session, ein Track** – eine Abschrift würde
+  mehr Ballast einschleppen als Erkenntnis.
+
+---
+
+## 2. Referenzlage – was da ist und was fehlt
+
+| Referenz | Zustand | Rolle beim Brennen |
+|---|---|---|
+| **`referenz/libburn/`** | **geklont am 2026-09-22** als Submodul, libburn 1.5.9, Commit `bfe1401` (2026-08-29) | Die Hauptreferenz für den Schreibpfad. Ausgewertet in Schritt 7.0 → `rust/silberling-core/src/burn/recipe.rs`. |
+| `referenz/libisoburn/` | vorhanden, aber **nur die Glue-Schicht** (`libisoburn/burn_wrap.c`, `isoburn.c`) + `xorriso/`. Kein einziger MMC-Opcode darin. | Zeigt die *Abläufe* (Laufwerk öffnen, Medium prüfen, Image schreiben, abschließen) auf API-Ebene. Für die CDBs unbrauchbar. |
+| `referenz/dvdauthor/` | vorhanden (`src/dvdauthor.c`, `dvdifo.c`, `dvdpgc.c`, `dvdvob.c`) | Referenz für VIDEO_TS-Authoring: IFO-Aufbau, PGC, Zellen, NAV-Packs. Erst in Phase 9 relevant. |
+| `referenz/libaums/` | vorhanden | Gegenprobe für den BOT-OUT-Pfad (schreibt auf USB-Sticks). |
+| **`libisofs`** | fehlt – **brauchen wir nicht.** | Image-Bau machen wir mit dem eigenen `udf::writer` (siehe 4.3). |
+
+**Geklont (Schritt 7.0, erledigt):**
+
+```
+cd referenz && git clone https://dev.lovelyhq.com/libburnia/libburn.git   # als Submodul registriert
+```
+
+Ausgewertet wurden:
+
+- `libburn/mmc.c` – alle Schreibkommandos: `mmc_write`, `mmc_sync_cache`, `mmc_close`,
+  `mmc_reserve_track`, `mmc_read_disc_info`, `mmc_read_track_info`, `mmc_format_unit`,
+  `mmc_read_buffer_capacity`, `mmc_get_write_performance`. **Die Hauptreferenz.**
+- `libburn/spc.c` – MODE SENSE/SELECT Seite 05 (Write Parameters), Sense-Auswertung.
+- `libburn/write.c` – die Reihenfolgen je Profil (`burn_dvd_write_sync` und die
+  `burn_disc_setup_*`-Funktionen). **Genau hier steht, was die Norm offenlässt.**
+- `libburn/options.c`, `drive.c` – Schreibmodus-Wahl, Geschwindigkeits-Deskriptoren.
+- `libburn/sg-linux.c` – nur zum Quervergleich, welche Timeouts in der Praxis nötig sind.
+
+In `rust/third_party/` landet davon **nichts**. `referenz/` bleibt Lesestoff, wie bisher.
+
+---
+
+## 3. Was schon steht (und warum Phase 7 kleiner ist, als sie klingt)
+
+Der Schreibpfad ist kein neuer Stack, sondern die Rückrichtung des vorhandenen:
+
+- **Transport fertig.** `usb::bot::DataPhase::Out` existiert und wird benutzt (SEND KEY bei CSS).
+  Für WRITE(10) ändert sich am Transport **nichts** – nur größere OUT-Puffer.
+- **Kommandoschicht fertig.** `Drive::exec(cdb, DataPhase, timeout, quiet)` nimmt jedes CDB.
+  Sense-Dekodierung, UNIT-ATTENTION-Wiederholung und der Abstecke-Riegel (`gone_at_tag`, Phase 6)
+  gelten für Schreibkommandos ohne eine Zeile Änderung.
+- **Medienerkennung halb fertig.** `parse_configuration` (Profil + Features), `parse_disc_info`
+  (leer/appendable/abgeschlossen, löschbar, Sessions) und `parse_capabilities_page`
+  (`dvd_r_write`, `dvd_ram_write`) sind da. Es fehlen Track-Info, Format-Kapazitäten,
+  Puffer-Füllstand, Schreibgeschwindigkeiten.
+- **Tempo-Steuerung fertig.** `drive/speed.rs` setzt SET STREAMING / SET CD SPEED – dieselben
+  Kommandos regeln die *Schreib*geschwindigkeit (zweites Feld in SET CD SPEED,
+  Write-Descriptor bei SET STREAMING).
+- **Image-Bau im Ansatz da.** `udf::writer` baut heute schon DVD-Video-ähnliche UDF-1.02-Images
+  (VRS, VDS, Anchor 256, FE/EFE, short_ad), `dvdread::ifo_writer` schreibt synthetische IFOs.
+  Beides ist als Testinfrastruktur deklariert – und ist trotzdem der richtige Keim.
+- **Strom-Überwachung fertig.** `PowerWatch` aus Phase 6 wird zum Gate (4.5).
+- **Logging, Foreground-Service, Wakelock, Speicherwächter** – alles aus Phase 6 nutzbar.
+
+Wirklich neu sind: **CDBs + Parser**, **die Reihenfolge je Medienprofil**, **der Image-Generator**
+und **die UI**.
+
+---
+
+## 4. Architekturentscheidungen
+
+### 4.1 `drive/write.rs` ist das Spiegelbild von `drive/read.rs`
+Gleiche Bauart, gleiche Logik, andere Richtung:
+
+- **Blockgröße:** 32 Sektoren = 64 KiB pro WRITE(10), wie beim Lesen (`MAX_TRANSFER_SECTORS`).
+  Das ist ein Vielfaches des **DVD-ECC-Blocks von 16 Sektoren (32 KiB)** – Pflicht, sonst
+  verweigern DVD-R/+R den Schreibvorgang oder das Laufwerk padded still.
+  **Von libburn bestätigt (7.0):** libburns Vorgabe ist 32 KiB, aber in `write.c` steht die
+  Messung dazu – über USB ist das 30 % langsamer als growisofs/cdrecord, mit **64 KiB** dagegen
+  20 % *schneller* als beide. Als Ursache wird die Störung zwischen Quell-Lesen und SCSI-Schreiben
+  genannt, also genau unsere Lage (usbdevfs + Vorauslese-Thread). 128 KiB ist dort gescheitert.
+- **Kein Retry-Karussell.** Beim Lesen ist ein Wiederholversuch harmlos, beim sequenziellen
+  Schreiben ist die Position verbraucht. Ein fehlgeschlagener WRITE bricht den Brand ab, sauber,
+  mit Klartext-Diagnose. Ausnahme: UNIT ATTENTION / „not ready, format in progress“ (warten und
+  erneut), das regelt schon die vorhandene Schicht.
+- **Timeouts nach libburns `spc.h`** (7.0, in `burn::timeout` festgeschrieben): WRITE 200 s,
+  RESERVE TRACK 200 s, alles Langlaufende (SYNCHRONIZE CACHE, CLOSE, BLANK, FORMAT UNIT) **mit
+  `IMMED`-Bit** und 200 s – und danach TEST UNIT READY pollen, bis das Laufwerk fertig ist
+  (libburn wartet so bis zu 1 h beim Schließen, 5 h beim Formatieren).
+  **Ohne `IMMED` blockiert der Bulk-Transfer minutenlang und ist von einem toten Laufwerk nicht zu
+  unterscheiden** – genau das Fehlerbild, gegen das Phase 6 gebaut wurde. Also nie ohne.
+  Nebeneffekt: der Sense-Fortschritt beim Pollen gibt uns eine echte Prozentanzeige fürs
+  Finalisieren statt eines scheinbaren Hängers.
+- **Eigener Fehlertyp `WriteError`** (analog `ReadError`), siehe 7.
+
+### 4.2 Das Image wird gestreamt, nicht zwischengespeichert
+Auf dem Handy ist kein Platz für 4,7 GB Zwischendatei, und das Doppelschreiben kostet Zeit und
+Flash. Also derselbe Trick wie bei der Wiedergabe, nur rückwärts:
+
+```rust
+/// Liefert Sektoren des zu brennenden Images auf Abruf. Bewusst NICHT für `Drive`
+/// implementiert – siehe KONZEPT-BRENNEN.md §1.
+pub trait ImageSource {
+    fn sector_count(&self) -> u32;
+    fn read_image(&mut self, lba: u32, count: u32, buf: &mut [u8]) -> Result<(), ImageError>;
+    fn describe(&self) -> String;   // fürs Log und die UI
+}
+```
+
+Implementierungen:
+- `image::FileImage` – eine fertige ISO-Datei über einen SAF-fd (analog `source::iso`).
+- `image::UdfImage` – baut das Layout **vorher** vollständig (Plan: Sektor → Quelle/Offset), hält
+  nur die Metadaten-Sektoren im Speicher und zieht Dateiinhalte beim Schreiben aus dem SAF-fd.
+- `image::sim::PatternImage` – deterministisches Muster für Host- und Simulationstests.
+
+`burn::Burner` zieht Sektoren mit einem **Vorauslese-Thread** (wie `playback::DiscStream`), damit
+der Laufwerkspuffer nie leerläuft. Warteschlange: 8 MiB, Füllstand geht ins Log.
+
+### 4.3 Eigener UDF-Schreiber statt libisofs
+`udf::writer` wird von Testinfrastruktur zu Produktionsqualität ausgebaut:
+
+- Dateien > 2 GiB (mehrere Allocation Descriptors statt eines short_ad) – **Pflicht**, VOBs gehen
+  bis 1 GiB, aber die Partition selbst sprengt die Grenzen der jetzigen Annahmen.
+- Verzeichnisse mit echten Namen (heute reicht ein flaches `VIDEO_TS`), korrekte Timestamps,
+  Unique IDs, Integrity Descriptor „closed“.
+- **UDF 1.02**, weil das DVD-Video-Spezifikation ist und Standalone-Player nichts anderes wollen.
+- **ISO9660-Brücke:** optional, Stufe 2. Für Standalone-Player nicht nötig, für PCs/alte Geräte
+  nett. Wenn, dann ein minimales ISO9660 Level 1 mit denselben Extents (Hybrid-Image, beide
+  Dateisysteme zeigen auf dieselben Sektoren) – das ist überschaubar, kein libisofs nötig.
+- **Gegenprobe auf dem PC:** `udfinfo`, `7z l`, `xorriso -indev image.iso -toc`. Genau das Muster,
+  das beim UDF-*Leser* schon funktioniert hat.
+
+### 4.4 Ein Rezept je Medienprofil, kein Universalpfad
+Die Unterschiede sind nicht kosmetisch. Vier getrennte, je für sich getestete Abläufe:
+
+**Stand 7.0 (2026-09-22): aus libburn 1.5.9 (`bfe1401`) ausgelesen und als `burn/recipe.rs`
+festgeschrieben, mit Host-Tests auf den Bitmustern.**
+
+| Profil | Vorbereitung | Schreiben | Abschluss | Simulation? |
+|---|---|---|---|---|
+| **DVD-R** (0x11), **DVD-RW seq** (0x14) | MODE SENSE(10) Seite 05 (Seitenlänge lernen) → MODE SELECT(10): Write Type 2 (DAO), Track Mode 5, Data Block Type 8, BUFE → READ TRACK INFORMATION (NWA) → **RESERVE TRACK** über die aufgerundete Tracklänge | WRITE(10) ab NWA, lückenlos | SYNCHRONIZE CACHE → **CLOSE SESSION** (Func 0b010). **Kein CLOSE TRACK** – das gibt es nur beim inkrementellen Schreiben | **ja** (Test-Write-Bit, Page 05 Byte 2 Bit 4) |
+| **DVD-RW Restricted Overwrite** (0x13) | FORMAT UNIT „quick grow“ bis zur Schreibposition. **Keine** Mode Page 05 (MMC-5 7.5.2 verbietet sie hier; libburn baut sie, sendet sie aber nicht) | WRITE(10) frei adressierbar | nur SYNCHRONIZE CACHE | ja, aber unnötig – der Rohling ist wiederbeschreibbar |
+| **DVD+R** (0x1B) | **Gar keine Mode Page 05** – die Plus-Formate benutzen sie nicht. Nur READ TRACK INFORMATION → RESERVE TRACK | WRITE(10) in 16-Sektor-Vielfachen | SYNCHRONIZE CACHE → CLOSE TRACK (Func 0b001) → Finalisieren (Func 0b101, „minimal radius“). Track und Session gehören zusammen: jede Session ist hier ein logischer Track | **nein** – +R hat keinen Simulationsmodus |
+| **DVD+RW** (0x1A) | FORMAT UNIT (Background Format, `IMMED`) beim **ersten** Gebrauch, danach nie wieder | WRITE(10) frei adressierbar | nur SYNCHRONIZE CACHE | **nein** |
+
+Die offene Frage aus dem Erstentwurf („RESERVE TRACK bei DAO ja oder nein?“) ist damit beantwortet:
+**ja**, und zwar mit der auf die Chunk-Größe aufgerundeten Tracklänge, nach dem Setzen der
+Schreibparameter und nach dem Lesen der NWA (`write.c: burn_disc_open_track_dvd_minus_r`).
+
+**Reihenfolge der Umsetzung:** DVD-RW zuerst (wiederbeschreibbar = Testrohling), dann DVD-R
+(das, was du real brennen willst), +R/+RW danach, falls das Laufwerk sie besser mag.
+
+### 4.5 Strom ist ein hartes Gate, nicht nur ein Hinweis
+Der Zwischenfall vom 2026-09-22 (Laufwerk fällt von allein vom Bus) wäre beim Brennen ein
+zerstörter Rohling. Also:
+
+- **Brennen startet nicht**, wenn (a) in dieser Sitzung schon ein Strom-Verdacht geloggt wurde,
+  (b) der Akku unter einem Schwellwert liegt (Vorschlag 40 %) oder (c) `PowerProbe` während der
+  vorgeschalteten Medienprüfung einen Entladestrom über der Schwelle meldet. Jeweils mit
+  Klartext: „Aktiven USB-Hub mit Netzteil anschließen“ (dein Hub hängt inzwischen am Netzteil –
+  die Prüfung bestätigt das, statt es anzunehmen).
+- **Während des Brennens** tastet `PowerWatch` im schnellen Takt (2 s) ab; der Ring landet
+  bei jedem Abbruch im Log, wie in Phase 6.
+- Foreground-Service + Wakelock über die volle Dauer, Bildschirm darf aus.
+- **BUFE (Buffer Underrun Protection)** in Mode Page 05 einschalten und im Log festhalten, ob das
+  Laufwerk es kann (Feature 0x0021 / Page-Bit). Mit BUFE überlebt ein Underrun; ohne ist der
+  Rohling hin.
+- **Geschwindigkeit konservativ:** Vorgabe **2x** (≈ 2,7 MiB/s). Zur Einordnung: gemessen wurden
+  beim Lesen ≈ 2,2 MiB/s ≈ 1,6x über dieselbe USB-Strecke. Die Quelle ist beim Brennen zwar
+  interner Flash (schnell), aber die Marge ist klein. 1x/2x/4x/max zur Wahl, Vorgabe 2x, und die
+  tatsächliche Rate steht jede Sekunde im Log.
+
+### 4.6 Kein Encoder – die Grenze des Authorings
+Eine Video-DVD aus beliebigen Videos zu machen hieße: MPEG-2-Video + AC-3- oder MP2-Audio
+erzeugen. Android MediaCodec hat **keinen MPEG-2-Encoder** und kein AC-3. Das liefe auf ffmpeg
+hinaus – sehr viel C, direkt gegen die Leitplanke, und ein Handy-CPU-Encode von 90 Minuten MPEG-2
+ist ohnehin keine Freude.
+
+Deshalb drei Stufen, und die dritte hört bewusst früh auf:
+
+- **Stufe A (Phase 7):** fertige ISO brennen. Kein Authoring, testet den ganzen Schreibpfad.
+- **Stufe B (Phase 8):** Ordner brennen – Datendisc oder ein fertiger `VIDEO_TS`-Ordner (vom PC,
+  aus deiner Sammlung). Eigener UDF-Schreiber, gestreamt.
+- **Stufe C (Phase 9, optional):** aus **bereits DVD-konformen** MPEG-2-Programmstreams eine
+  VIDEO_TS-Struktur bauen (IFO/VOB/NAV), nach dem Muster von `dvdauthor`. Kein Transcoding, nur
+  Multiplexen und Strukturieren. `dvdread::ifo_writer` ist der Keim, `dvdauthor/src/dvdifo.c` +
+  `dvdpgc.c` die Referenz, und Phase 5 (libdvdread) ist der eingebaute Prüfer: **was wir schreiben,
+  muss unser eigener Leser wieder auseinandernehmen können.** Das ist eine ungewöhnlich gute
+  Testschleife – die nehmen wir mit.
+
+---
+
+## 5. Struktur
+
+```
+rust/silberling-core/src/
+  scsi/cdb.rs            + WRITE(10)/(12), SYNCHRONIZE CACHE, CLOSE TRACK/SESSION,
+                           RESERVE TRACK, MODE SELECT(10), FORMAT UNIT, BLANK,
+                           READ FORMAT CAPACITIES, READ TRACK INFO, READ BUFFER CAPACITY,
+                           GET PERFORMANCE, SEND OPC INFORMATION
+  scsi/mmc.rs            + parse_track_info, parse_format_capacities, parse_buffer_capacity,
+                           parse_write_speeds, WriteParametersPage (lesen UND bauen)
+  drive/write.rs         WRITE-Chunks, SYNCHRONIZE CACHE, Close-Kette, Timeouts, WriteError
+  drive/medium.rs        Rohling beurteilen: Profil, leer?, Kapazität, Geschwindigkeiten,
+                           BUFE-Fähigkeit, Test-Write-Fähigkeit → `BlankInfo`
+  burn/mod.rs            Burner: Ablaufsteuerung, Fortschritt, Abbruch, Bilanz
+  burn/recipe.rs         die vier Profil-Rezepte aus 4.4
+  burn/verify.rs         Zurücklesen + Vergleich (nutzt SectorSource + BadSectors)
+  burn/sim.rs            SimWriter: nimmt Schreibkommandos an, legt sie in einer Datei ab
+  image/mod.rs           Trait ImageSource
+  image/file.rs          fertige ISO über SAF-fd
+  image/udf.rs           Layout-Plan + Sektorgenerator (baut auf udf::writer auf)
+  udf/writer.rs          Ausbau auf Produktionsqualität (4.3)
+  jni_burn.rs            Handles ab 3_000_001, JSON-Umschläge wie jni_drive
+app/src/main/java/de/ble1st/silberling/
+  burn/BurnManager.kt    serieller Dispatcher (derselbe wie das Laufwerk), Fortschritts-Flow
+  burn/BurnModels.kt     JSON-Parsing
+  ui/burn/BurnScreen.kt  Quelle, Rohling, Geschwindigkeit, Simulation, Fortschritt, Bilanz
+```
+
+---
+
+## 6. Neue SCSI-Kommandos
+
+| Opcode | Kommando | Wofür | Referenz |
+|---|---|---|---|
+| 0x2A | WRITE(10) | der eigentliche Brand | `mmc.c: mmc_write` |
+| 0xAA | WRITE(12) | nur falls >65535 Blöcke je Kommando nötig (bei 32 Sektoren nie) | — |
+| 0x35 | SYNCHRONIZE CACHE | Puffer rausschreiben, vor jedem Close | `mmc.c: mmc_sync_cache` |
+| 0x5B | CLOSE TRACK/SESSION | Track/Session/Disc abschließen (Func 1/2/5/6) | `mmc.c: mmc_close` |
+| 0x53 | RESERVE TRACK | Tracklänge vorab (DVD-R DAO, DVD+R) | `mmc.c: mmc_reserve_track` |
+| 0x52 | READ TRACK INFORMATION | nächste beschreibbare Adresse, freier Platz, Track-Zustand | `mmc.c: mmc_read_track_info` |
+| 0x55 / 0x5A | MODE SELECT(10)/SENSE(10) Seite 0x05 | Write Type, Test Write, BUFE, Data Block Type, Packet Size | `spc.c` |
+| 0x23 | READ FORMAT CAPACITIES | wahre Kapazität des Rohlings | `mmc.c: mmc_read_format_capacities` |
+| 0x04 | FORMAT UNIT | DVD+RW Background Format, DVD-RW Quick Format | `mmc.c: mmc_format_unit` |
+| 0xA1 | BLANK | DVD-RW löschen (minimal/voll) | `mmc.c: mmc_erase` |
+| 0x5C | READ BUFFER CAPACITY | Puffer-Füllstand fürs Log und die Fortschrittsanzeige | `mmc.c: mmc_read_buffer_capacity` |
+| 0xAC | GET PERFORMANCE | unterstützte Schreibgeschwindigkeiten (Write-Descriptoren) | `mmc.c: mmc_get_write_performance` |
+| 0x54 | SEND OPC INFORMATION | Leistungskalibrierung anstoßen (nicht alle Laufwerke wollen es) | `mmc.c: mmc_perform_opc` |
+| 0xBB / 0xB6 | SET CD SPEED / SET STREAMING | Schreibtempo – **vorhanden**, nur zweites Feld nutzen | `drive/speed.rs` |
+
+**Nicht gebraucht:** alles CD-Spezifische (CUE Sheet 0x5D, TAO, RAW-Modi, Subchannel). Wir brennen
+DVD, eine Session, ein Track.
+
+---
+
+## 7. Fehlerbilder in Klartext
+
+`WriteError` mit derselben Klartext-Diagnose wie `CmdError::hint()`:
+
+| Sense (Key/ASC/ASCQ) | Bedeutung | Text in der App |
+|---|---|---|
+| 5/27/00 | Write Protected | „Der Rohling ist schreibgeschützt oder bereits abgeschlossen.“ |
+| 5/30/05 | Cannot write medium – incompatible format | „Dieser Rohling passt nicht zum gewählten Verfahren.“ |
+| 5/30/00 | Incompatible medium | „Das Laufwerk kann diesen Rohlingstyp nicht beschreiben.“ |
+| 3/0C/09 | Write error – **loss of streaming** | „Die Daten kamen nicht schnell genug – niedrigere Geschwindigkeit wählen.“ (mit BUFE sollte das gar nicht auftreten – wenn doch, ins Log mit Puffer-Verlauf) |
+| 3/73/03 | Power calibration area error | „Rohling oder Laufwerk verweigern die Leistungskalibrierung – anderer Rohling.“ |
+| 5/21/02 | Invalid address for write | **Unser Fehler**: Schreibposition passt nicht zum sequenziellen Modus. Abbruch + Layout-Dump. |
+| 2/04/07, 2/04/04 | Not ready – operation/format in progress | kein Fehler: warten, Fortschritt pollen |
+| 5/72/03 | Session fixation error | „Das Abschließen der Disc ist fehlgeschlagen.“ |
+| 3/09/xx | Track following / servo | „Das Laufwerk konnte der Spur nicht folgen – Erschütterung oder schlechter Rohling.“ |
+
+Jeder Abbruch schreibt eine **Brennbilanz**: Profil, Rohling, Modus, Geschwindigkeit,
+geschriebene Sektoren, Dauer, mittlere und minimale Rate, Puffer-Tiefstand, Stromverlauf.
+
+---
+
+## 8. Logging (wie immer: zuerst)
+
+- Jedes WRITE auf DEBUG: LBA, Anzahl, Dauer µs. Auf TRACE zusätzlich die ersten 64 Byte.
+- **Jede Sekunde** eine Brennzeile: `LBA x/y (z %), MiB/s momentan/mittel, Puffer n %, Akku …`.
+- Mode Page 05 **vor und nach** MODE SELECT als Hexdump – das ist der Punkt, an dem Laufwerke
+  eigenwillig werden (sie akzeptieren die Seite und tun etwas anderes).
+- Der komplette Medienbericht vor dem Start: Profil, Features, Disc Info, Track Info,
+  Format Capacities, Schreibgeschwindigkeiten – ein Block, greppbar.
+- Die Close-Kette einzeln mit Dauer (das Finalisieren dauert Minuten; ohne Log sieht das aus wie
+  ein Hänger).
+
+---
+
+## 9. Testbarkeit (du testest am Gerät, ich nicht)
+
+Drei Stufen, absteigendes Risiko für deine Rohlinge:
+
+1. **Host-Tests (`cargo test`)** – `burn::sim::SimWriter` nimmt WRITE-Kommandos entgegen und legt
+   sie in einer Datei ab. Der Test brennt ein `UdfImage` in die Simulation und liest das Ergebnis
+   mit dem **eigenen UDF-Leser und libdvdread** zurück. Schließt die Schleife komplett ohne Hardware.
+2. **Simulationsbrennen am Gerät (Test-Write-Bit)** – echter Ablauf, echtes Laufwerk, echter
+   Rohling, **Laser schreibt nicht**. Funktioniert bei DVD-R/-RW. Damit sind Transport,
+   Geschwindigkeit, Puffer, Stromaufnahme und Timing real geprüft, bevor ein Rohling draufgeht.
+3. **Echter Brand** – zuerst DVD-RW (wiederbeschreibbar), dann DVD-R.
+
+**Einkaufsliste:** ein paar **DVD-RW** oder **DVD+RW** (5er-Spindel reicht) für die Testphase.
+Ohne die kostet jeder Fehlversuch einen Rohling.
+
+---
+
+## 10. Phasen
+
+### Phase 7 – Schreibpfad: eine fertige ISO brennen
+- 7.0 **✅ erledigt 2026-09-22.** libburn 1.5.9 (`bfe1401`) als Submodul in `referenz/libburn/`.
+  Abläufe je Profil aus `write.c`/`mmc.c`/`spc.c` ausgelesen und in `burn/recipe.rs` festgeschrieben
+  – nicht als Kommentar, sondern als Datentyp (`Profile`, `WriteType`, `Step`, `recipe()`) plus
+  Mode-Page-05-Bau, mit 12 Host-Tests auf den exakten Bitmustern. `burn::timeout` hält die
+  Zeitgrenzen aus libburns `spc.h`. Nichts davon spricht mit einem Laufwerk – reine Daten, damit
+  die Reihenfolgen ohne Hardware prüfbar bleiben.
+- 7.1 CDBs + Parser (§6), Host-Tests gegen aufgezeichnete Antworten.
+- 7.2 `drive/medium.rs`: Rohling beurteilen. **Erster Gerätetest, ohne jeden Schreibversuch** –
+  Rohling rein, Bericht im Log.
+- 7.3 `drive/write.rs` + `burn::Burner` + `SimWriter`, Host-Tests.
+- 7.4 Mode Page 05 setzen, Geschwindigkeit wählen, Test-Write.
+- 7.5 `image::FileImage` (ISO über SAF) + `BurnScreen` mit Fortschritt.
+- 7.6 Close-Kette + `burn/verify.rs` (Zurücklesen und vergleichen).
+
+**Testkarte Phase 7**
+
+| # | Aktion | Erwartet | Log-Zeilen |
+|---|---|---|---|
+| 1 | DVD-RW-Rohling einlegen, Laufwerk-Screen | Rohlingskarte: Profil, „leer“, Kapazität, Geschwindigkeiten, BUFE ja/nein | `Rohling: DVD-RW (sequentiell), leer, 2295104 Sektoren`, `Schreibgeschwindigkeiten: 1x 2x 4x`, `Buffer Underrun Protection: unterstützt` |
+| 2 | Fertige DVD einlegen (keinen Rohling) | „Kein beschreibbares Medium“, Brennen-Knopf grau | `Rohling: DVD-ROM → nicht beschreibbar` |
+| 3 | ISO wählen, **Simulation** starten (DVD-R) | Läuft komplett durch, Rohling danach noch leer | `Test-Write aktiv (es wird nicht wirklich geschrieben)`, jede Sekunde `LBA …, MiB/s …, Puffer …`, am Ende `Brennbilanz` |
+| 4 | Simulation mit **1x** statt 2x | Rate ≈ 1,35 MiB/s, Puffer bleibt voll | `Schreibtempo gesetzt: 1x (1385 kB/s)` |
+| 5 | Echter Brand auf DVD-RW | Disc danach lesbar, Dateiliste stimmt | `CLOSE TRACK (Func 1) … ok nach … s`, `CLOSE SESSION (Func 2) … ok nach … s`, `Verifikation: 2295104 Sektoren, 0 Abweichungen` |
+| 6 | Während des Brennens **Kabel abziehen** | Sofortiger Abbruch mit Klartext, kein Nachzügler | `Riegel zu` genau einmal, `Brand abgebrochen bei LBA …`, `Stromverlauf vor dem Trennen` |
+| 7 | Brennen mit **< 40 % Akku** versuchen | Start wird verweigert, Hinweis auf Netzteil/Hub | `Brennen abgelehnt: Akku 31 %` |
+| 8 | Brennen, **Bildschirm aus**, bis fertig | Läuft durch | `Bildschirm aus: Brand läuft, Wakelock true`, danach `Brennbilanz` |
+
+### Phase 8 – Ordner brennen (eigener UDF-Schreiber)
+- 8.1 `udf::writer` auf Produktionsqualität (große Dateien, echte Verzeichnisse, Timestamps).
+- 8.2 `image::UdfImage`: Layout-Plan + Sektorgenerator, Vorauslese-Thread.
+- 8.3 Ordnerauswahl über SAF, Größenprüfung gegen die Rohlingskapazität, Vorschau der Struktur.
+- 8.4 VIDEO_TS-Sonderweg: Erkennen, korrekte Reihenfolge (VIDEO_TS.IFO zuerst), UDF 1.02 erzwingen.
+- 8.5 Optional ISO9660-Brücke.
+
+**Testkarte Phase 8**
+
+| # | Aktion | Erwartet | Log-Zeilen |
+|---|---|---|---|
+| 1 | Ordner mit gemischten Dateien brennen | Disc liest sich in der App **und** am PC | `Layout: 412 Dateien, 3812 MiB, 1953024 Sektoren` |
+| 2 | Datei > 2 GiB im Ordner | Wird korrekt geschrieben (mehrere ADs) | `große Datei: 3 Allocation Descriptors` |
+| 3 | `VIDEO_TS`-Ordner brennen | Standalone-Player und die eigene Wiedergabe spielen die Disc | `VIDEO_TS erkannt: UDF 1.02, 14 Dateien`, danach Phase-5-Analyse mit Titeln |
+| 4 | Ordner größer als der Rohling | Abbruch **vor** dem ersten WRITE | `Passt nicht: 5120 MiB benötigt, 4482 MiB frei` |
+| 5 | Gebrannte Disc am PC prüfen | `udfinfo`/`7z l` ohne Beanstandung | (PC-seitig) |
+
+### Phase 9 – VIDEO_TS aus DVD-konformem Material (optional)
+Nur wenn Phase 8 steht und du es willst. Kein Transcoding (§4.6): Eingang sind MPEG-2-Programm-
+streams, die schon DVD-konform sind. `dvdauthor` als Referenz, `dvdread::ifo_writer` als Keim,
+Phase 5 als eingebauter Prüfer.
+
+### Phase 10 – Disc → ISO, nur unverschlüsselt (bewusst offen)
+Nicht eingeplant, siehe §1. Falls doch: harter Abbruch bei CPST ≠ 0, eigener Screen, eigener
+Log-Marker, und **kein** direkter Weg zum Brenner (erst Datei, dann bewusst brennen).
+
+---
+
+## 11. Was ich von dir brauche
+
+1. **Rohlinge:** DVD-RW/+RW für die Testphase (Punkt 9). Womit soll ich rechnen – hast du −R, +R,
+   RW da?
+2. **Reihenfolge:** Phase 7 (ISO brennen) zuerst ist für mich gesetzt. Soll Phase 8
+   (Ordner/VIDEO_TS) direkt hinterher, oder ist Phase 6 erst noch am Gerät zu bestätigen?
+   (Phase 5 und 6 sind gebaut, aber **noch nicht am Gerät getestet** – das ist die ehrlichere
+   nächste Aufgabe.)
+3. **Phase 10 (Disc → ISO für unverschlüsselte Discs):** will ich nicht ungefragt bauen. Deine
+   Entscheidung, jederzeit nachrüstbar.

@@ -16,3 +16,6 @@
 [submodule "referenz/libisoburn"]
 	path = referenz/libisoburn
 	url = https://dev.lovelyhq.com/libburnia/libisoburn.git
+[submodule "referenz/libburn"]
+	path = referenz/libburn
+	url = https://dev.lovelyhq.com/libburnia/libburn.git

@@ -1,3 +1,4 @@
+pub mod burn;
 pub mod css;
 pub mod drive;
 pub mod dvd;
