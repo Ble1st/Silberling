@@ -184,17 +184,30 @@ Schreibparameter und nach dem Lesen der NWA (`write.c: burn_disc_open_track_dvd_
 **Reihenfolge der Umsetzung:** DVD-RW zuerst (wiederbeschreibbar = Testrohling), dann DVD-R
 (das, was du real brennen willst), +R/+RW danach, falls das Laufwerk sie besser mag.
 
-### 4.5 Strom ist ein hartes Gate, nicht nur ein Hinweis
-Der Zwischenfall vom 2026-09-22 (Laufwerk fällt von allein vom Bus) wäre beim Brennen ein
-zerstörter Rohling. Also:
+### 4.5 Gebrannt wird nur mit externer Stromversorgung
+**Festgelegt 2026-09-22: Beim Brennen hängt das Laufwerk am Netzteil des Hubs, nicht am Akku des
+Handys.** Damit ist der Zwischenfall vom 2026-09-22 (Laufwerk fällt von allein vom Bus, Rohling
+wäre hin) nicht mehr der wahrscheinliche Fall – aber die App soll die Voraussetzung *prüfen*
+statt sie anzunehmen, denn ein versehentlich direkt angestecktes Laufwerk sieht bis zum ersten
+Einbruch genauso aus.
 
-- **Brennen startet nicht**, wenn (a) in dieser Sitzung schon ein Strom-Verdacht geloggt wurde,
-  (b) der Akku unter einem Schwellwert liegt (Vorschlag 40 %) oder (c) `PowerProbe` während der
-  vorgeschalteten Medienprüfung einen Entladestrom über der Schwelle meldet. Jeweils mit
-  Klartext: „Aktiven USB-Hub mit Netzteil anschließen“ (dein Hub hängt inzwischen am Netzteil –
-  die Prüfung bestätigt das, statt es anzunehmen).
+- **Die Prüfung ist positiv, nicht negativ.** Ein Hub mit Netzteil speist in aller Regel zurück
+  ins Handy: `PowerProbe` meldet dann `plugged` ≠ „Akku“ bzw. `CURRENT_NOW` ≥ 0 (Laden), während
+  ein Laufwerk hängt und arbeitet. **Das ist der Nachweis für externe Versorgung**, und es ist
+  genau das Gegenteil dessen, was am 2026-09-22 im Ring stand (hoher Entladestrom). Die Messung
+  läuft während der ohnehin nötigen Medienprüfung, kostet also keine Extrazeit.
+- **Kein Akkustand-Gate.** Die ursprünglich vorgeschlagene 40-%-Schwelle entfällt: Der Akku
+  treibt das Laufwerk nicht, und ein Abbruch bei 39 % wäre reine Schikane. Das Handy soll
+  während des Brennens trotzdem am Strom hängen – dafür sorgt der Hub von selbst.
+- **Warnung statt Verbot**, wenn die Prüfung negativ ausfällt (Entladestrom, obwohl das Laufwerk
+  arbeitet): deutlicher Kasten „Das Laufwerk scheint aus dem Handyakku versorgt zu werden –
+  Netzteil des Hubs prüfen“, mit der Möglichkeit, trotzdem zu brennen. Verboten wird nur, was
+  schon einmal schiefging: **war in dieser Sitzung bereits ein Strom-Verdacht im Log, startet
+  kein Brand mehr**, bis das Laufwerk neu angesteckt wurde.
 - **Während des Brennens** tastet `PowerWatch` im schnellen Takt (2 s) ab; der Ring landet
-  bei jedem Abbruch im Log, wie in Phase 6.
+  bei jedem Abbruch im Log, wie in Phase 6. Bei externer Versorgung ist er hoffentlich langweilig
+  – dann belegt er genau das, und das Protokoll ist die einzige Stelle, an der sich das über
+  mehrere Brände hinweg beurteilen lässt.
 - Foreground-Service + Wakelock über die volle Dauer, Bildschirm darf aus.
 - **BUFE (Buffer Underrun Protection)** in Mode Page 05 einschalten und im Log festhalten, ob das
   Laufwerk es kann (Feature 0x0021 / Page-Bit). Mit BUFE überlebt ein Underrun; ohne ist der
@@ -338,7 +351,14 @@ Ohne die kostet jeder Fehlversuch einen Rohling.
   Mode-Page-05-Bau, mit 12 Host-Tests auf den exakten Bitmustern. `burn::timeout` hält die
   Zeitgrenzen aus libburns `spc.h`. Nichts davon spricht mit einem Laufwerk – reine Daten, damit
   die Reihenfolgen ohne Hardware prüfbar bleiben.
-- 7.1 CDBs + Parser (§6), Host-Tests gegen aufgezeichnete Antworten.
+- 7.1 **✅ erledigt 2026-09-22.** CDBs in `scsi/cdb.rs` (WRITE(10)/(12), SYNCHRONIZE CACHE,
+  CLOSE TRACK/SESSION, RESERVE TRACK, READ TRACK INFORMATION, MODE SELECT(10), FORMAT UNIT +
+  Parameterliste, BLANK, READ FORMAT CAPACITIES, READ BUFFER CAPACITY, GET PERFORMANCE,
+  SEND OPC INFORMATION) und Parser in `scsi/mmc.rs` (`TrackInfo`, `FormatCapacities`,
+  `BufferCapacity`, `WriteSpeed`, `WriteParametersPage`). 16 Host-Tests, darunter einer, der die
+  **IMMED-Bitposition jedes einzelnen Kommandos** festnagelt – die sitzt nämlich überall woanders
+  (Bit 1 / Bit 0 / Bit 4 / in der Parameterliste), und ein falsch gesetztes IMMED ist genau der
+  blockierende Bulk-Transfer, den Phase 6 nicht mehr sehen will.
 - 7.2 `drive/medium.rs`: Rohling beurteilen. **Erster Gerätetest, ohne jeden Schreibversuch** –
   Rohling rein, Bericht im Log.
 - 7.3 `drive/write.rs` + `burn::Burner` + `SimWriter`, Host-Tests.
@@ -356,7 +376,8 @@ Ohne die kostet jeder Fehlversuch einen Rohling.
 | 4 | Simulation mit **1x** statt 2x | Rate ≈ 1,35 MiB/s, Puffer bleibt voll | `Schreibtempo gesetzt: 1x (1385 kB/s)` |
 | 5 | Echter Brand auf DVD-RW | Disc danach lesbar, Dateiliste stimmt | `CLOSE TRACK (Func 1) … ok nach … s`, `CLOSE SESSION (Func 2) … ok nach … s`, `Verifikation: 2295104 Sektoren, 0 Abweichungen` |
 | 6 | Während des Brennens **Kabel abziehen** | Sofortiger Abbruch mit Klartext, kein Nachzügler | `Riegel zu` genau einmal, `Brand abgebrochen bei LBA …`, `Stromverlauf vor dem Trennen` |
-| 7 | Brennen mit **< 40 % Akku** versuchen | Start wird verweigert, Hinweis auf Netzteil/Hub | `Brennen abgelehnt: Akku 31 %` |
+| 7 | Brennen **ohne Hub-Netzteil** versuchen (Laufwerk direkt am Handy) | Warnkasten „scheint aus dem Handyakku versorgt zu werden“, Brennen bleibt möglich | `Stromprüfung: Entladung … während Medienprüfung → externe Versorgung nicht nachgewiesen` |
+| 7b | Brennen **mit Hub-Netzteil** (der Normalfall) | Kein Warnkasten | `Stromprüfung: Quelle USB, CURRENT_NOW ≥ 0 → externe Versorgung bestätigt` |
 | 8 | Brennen, **Bildschirm aus**, bis fertig | Läuft durch | `Bildschirm aus: Brand läuft, Wakelock true`, danach `Brennbilanz` |
 
 ### Phase 8 – Ordner brennen (eigener UDF-Schreiber)

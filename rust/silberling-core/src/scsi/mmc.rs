@@ -606,6 +606,223 @@ pub fn parse_rpc_state(d: &[u8]) -> Option<RpcState> {
     })
 }
 
+// ---------------------------------------------------------------------------------------------
+// Writing (Phase 7): READ TRACK INFORMATION, READ FORMAT CAPACITIES, READ BUFFER CAPACITY,
+// GET PERFORMANCE (write speeds), mode page 05. Layouts per MMC-6, cross-checked against
+// libburn 1.5.9 (`bfe1401`).
+
+/// READ TRACK INFORMATION (MMC-6 6.27). The one command that says where we may write.
+#[derive(Debug, Clone, Serialize)]
+pub struct TrackInfo {
+    pub track: u16,
+    pub session: u16,
+    /// Start of the track.
+    pub start_lba: u32,
+    /// Next writable address – where our first WRITE has to go. Only meaningful with [`nwa_valid`].
+    ///
+    /// [`nwa_valid`]: TrackInfo::nwa_valid
+    pub next_writable: u32,
+    /// Blocks still free in this track.
+    pub free_blocks: u32,
+    pub track_size: u32,
+    pub blank: bool,
+    pub reserved: bool,
+    /// The drive says the NWA is meaningful. If this is false on a blank disc, something is wrong
+    /// with the medium and we must not start writing.
+    pub nwa_valid: bool,
+    /// "Not closed due to an incomplete write" – MMC-6 6.27.3.7. A damaged track is not writable.
+    pub damage: bool,
+}
+
+pub fn parse_track_info(d: &[u8]) -> Option<TrackInfo> {
+    if d.len() < 28 {
+        return None;
+    }
+    // Track and session numbers are split across the structure: the low byte sits at its original
+    // offset, the high byte was appended at the end when MMC widened them to 16 bits. Drives that
+    // return the short form simply have no high byte.
+    let wide = |lsb: u8, msb_at: usize| match d.get(msb_at) {
+        Some(&msb) => u16::from_be_bytes([msb, lsb]),
+        None => lsb as u16,
+    };
+    let track = wide(d[2], 32);
+    let session = wide(d[3], 33);
+    Some(TrackInfo {
+        track,
+        session,
+        start_lba: be32(d, 8)?,
+        next_writable: be32(d, 12)?,
+        free_blocks: be32(d, 16)?,
+        track_size: be32(d, 24)?,
+        blank: d[6] & 0x40 != 0,
+        reserved: d[6] & 0x20 != 0,
+        nwa_valid: d[7] & 0x01 != 0,
+        damage: d[5] & 0x20 != 0,
+    })
+}
+
+/// READ FORMAT CAPACITIES (MMC-6 6.24). The first descriptor is the current capacity; the rest are
+/// formats the drive could produce. This – not the nominal "4.7 GB" – is the truth about how much
+/// fits, and it differs between DVD-R (2 298 496 blocks) and DVD+R (2 295 104).
+#[derive(Debug, Clone, Serialize)]
+pub struct FormatCapacity {
+    pub blocks: u32,
+    /// 1 = unformatted, 2 = formatted, 3 = no medium. Only set on the current-capacity descriptor.
+    pub descriptor_type: u8,
+    pub descriptor_type_name: &'static str,
+    /// Format type of a formattable descriptor (0x00 full, 0x13 DVD-RW quick grow, 0x26 DVD+RW …).
+    pub format_type: Option<u8>,
+    /// The three type-dependent parameter bytes.
+    pub type_param: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FormatCapacities {
+    pub current: FormatCapacity,
+    pub formattable: Vec<FormatCapacity>,
+}
+
+fn capacity_type_name(t: u8) -> &'static str {
+    match t {
+        1 => "unformatiert",
+        2 => "formatiert",
+        3 => "kein Medium",
+        _ => "reserviert",
+    }
+}
+
+pub fn parse_format_capacities(d: &[u8]) -> Option<FormatCapacities> {
+    // 4-byte header (only byte 3 is used: the length of everything after it), then 8-byte
+    // descriptors. The first one is the current/maximum capacity.
+    let list_len = *d.get(3)? as usize;
+    let body = d.get(4..4 + list_len.min(d.len().saturating_sub(4)))?;
+    let first = body.get(0..8)?;
+    let current = FormatCapacity {
+        blocks: be32(first, 0)?,
+        descriptor_type: first[4] & 0x03,
+        descriptor_type_name: capacity_type_name(first[4] & 0x03),
+        format_type: None,
+        type_param: u32::from_be_bytes([0, first[5], first[6], first[7]]),
+    };
+    let formattable = body[8..]
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .filter_map(|c| {
+            Some(FormatCapacity {
+                blocks: be32(c, 0)?,
+                descriptor_type: 0,
+                descriptor_type_name: "formatierbar",
+                format_type: Some(c[4] >> 2),
+                type_param: u32::from_be_bytes([0, c[5], c[6], c[7]]),
+            })
+        })
+        .collect();
+    Some(FormatCapacities { current, formattable })
+}
+
+/// READ BUFFER CAPACITY (MMC-6 6.6). Polled once a second while burning: a buffer that keeps
+/// running dry is the early warning for a loss-of-streaming error.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct BufferCapacity {
+    pub length: u32,
+    pub available: u32,
+}
+
+impl BufferCapacity {
+    /// How full the drive's buffer is, in percent. This is the number the burn screen shows.
+    pub fn fill_percent(&self) -> u8 {
+        if self.length == 0 {
+            return 0;
+        }
+        let used = self.length.saturating_sub(self.available);
+        ((used as u64 * 100) / self.length as u64).min(100) as u8
+    }
+}
+
+pub fn parse_buffer_capacity(d: &[u8]) -> Option<BufferCapacity> {
+    let length = be32(d, 4)?;
+    let available = be32(d, 8)?;
+    // Some drives report nonsense here; libburn defaults those to "half full" rather than trust
+    // an available count larger than the buffer itself.
+    let available = if available > length { length / 2 } else { available };
+    Some(BufferCapacity { length, available })
+}
+
+/// One write speed the drive offers for this medium (GET PERFORMANCE type 3, MMC-6 6.8).
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct WriteSpeed {
+    /// Write Rotation Control: 0 = CLV/PCAV, 1 = CAV.
+    pub wrc: u8,
+    pub end_lba: u32,
+    pub read_kbps: u32,
+    pub write_kbps: u32,
+}
+
+impl WriteSpeed {
+    /// The speed as a DVD multiplier, the way every burner UI shows it.
+    pub fn factor(&self) -> f32 {
+        self.write_kbps as f32 / crate::scsi::cdb::DVD_1X_KBPS as f32
+    }
+}
+
+pub fn parse_write_speeds(d: &[u8]) -> Option<Vec<WriteSpeed>> {
+    // 8-byte header, then 16 bytes per descriptor. The header's data length counts everything
+    // after itself minus the 4 length bytes, but the buffer we actually received is the safer
+    // bound – short reads are normal here.
+    let body = d.get(8..)?;
+    Some(
+        body.as_chunks::<16>()
+            .0
+            .iter()
+            .filter_map(|c| {
+                Some(WriteSpeed {
+                    wrc: (c[0] >> 3) & 0x03,
+                    end_lba: be32(c, 4)?,
+                    read_kbps: be32(c, 8)?,
+                    write_kbps: be32(c, 12)?,
+                })
+            })
+            .filter(|s| s.write_kbps > 0)
+            .collect(),
+    )
+}
+
+/// The write parameters page as the drive currently has it (MODE SENSE(10), page 05).
+///
+/// We only need one thing from it – [`page_len`], the length the drive expects back in MODE
+/// SELECT. Drives disagree (0x32 and 0x36 are both common) and a wrong length gets the whole page
+/// rejected, which on a DVD-R means a refused burn rather than a broken one. The remaining fields
+/// are logged so a rejected page can be compared against what we sent.
+///
+/// [`page_len`]: WriteParametersPage::page_len
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct WriteParametersPage {
+    pub page_len: u8,
+    pub write_type: u8,
+    pub test_write: bool,
+    pub underrun_proof: bool,
+    pub track_mode: u8,
+    pub data_block_type: u8,
+}
+
+pub fn parse_write_parameters_page(d: &[u8]) -> Option<WriteParametersPage> {
+    // 8-byte mode parameter header, then the block descriptors, then the page itself.
+    let bd_len = be16(d, 6)? as usize;
+    let p = d.get(8 + bd_len..)?;
+    if p.len() < 6 || p[0] & 0x3F != crate::scsi::cdb::MODE_PAGE_WRITE_PARAMETERS {
+        return None;
+    }
+    Some(WriteParametersPage {
+        page_len: p[1],
+        write_type: p[2] & 0x0F,
+        test_write: p[2] & 0x10 != 0,
+        underrun_proof: p[2] & 0x40 != 0,
+        track_mode: p[3] & 0x0F,
+        data_block_type: p[4] & 0x0F,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -666,6 +883,117 @@ mod tests {
         let caps = parse_capabilities_page(&page).unwrap();
         assert!(caps.eject_supported && caps.lock_supported && caps.dvd_rom_read);
         assert_eq!(caps.mechanism, 1);
+    }
+
+    /// A blank DVD-R as the drive describes it: track 1, session 1, NWA at 0, nothing recorded.
+    fn blank_track_info() -> Vec<u8> {
+        let mut d = vec![0u8; 36];
+        d[1] = 34; // data length
+        d[2] = 1; // track number LSB
+        d[3] = 1; // session number LSB
+        d[5] = 0x04; // track mode: data
+        d[6] = 0x40; // Blank
+        d[7] = 0x01; // NWA_V
+        d[8..12].copy_from_slice(&0u32.to_be_bytes()); // track start
+        d[12..16].copy_from_slice(&0u32.to_be_bytes()); // next writable address
+        d[16..20].copy_from_slice(&2_298_496u32.to_be_bytes()); // free blocks
+        d[24..28].copy_from_slice(&2_298_496u32.to_be_bytes()); // track size
+        d
+    }
+
+    #[test]
+    fn track_info_of_a_blank_disc() {
+        let t = parse_track_info(&blank_track_info()).unwrap();
+        assert_eq!((t.track, t.session), (1, 1));
+        assert!(t.blank && t.nwa_valid && !t.damage);
+        assert_eq!(t.next_writable, 0);
+        assert_eq!(t.free_blocks, 2_298_496);
+    }
+
+    #[test]
+    fn track_info_flags_damage_and_missing_nwa() {
+        let mut d = blank_track_info();
+        d[5] |= 0x20; // Damage
+        d[7] &= !0x01; // NWA_V cleared
+        let t = parse_track_info(&d).unwrap();
+        assert!(t.damage, "a damaged track must never be written to");
+        assert!(!t.nwa_valid);
+    }
+
+    #[test]
+    fn track_info_reads_16_bit_track_numbers_and_survives_short_replies() {
+        let mut d = blank_track_info();
+        d[2] = 0x34;
+        d[32] = 0x12; // track number MSB, appended when MMC widened the field
+        d[3] = 0x78;
+        d[33] = 0x56;
+        assert_eq!(parse_track_info(&d).unwrap().track, 0x1234);
+        assert_eq!(parse_track_info(&d).unwrap().session, 0x5678);
+        // Drives that answer with the short form have no high byte at all.
+        let short = &d[..32];
+        assert_eq!(parse_track_info(short).unwrap().track, 0x34);
+        assert!(parse_track_info(&d[..20]).is_none(), "too short to be trusted");
+    }
+
+    #[test]
+    fn format_capacities_separate_current_from_formattable() {
+        let mut d = vec![0u8, 0, 0, 16];
+        d.extend_from_slice(&2_295_104u32.to_be_bytes());
+        d.extend_from_slice(&[0x02, 0, 0, 0]); // formatted
+        d.extend_from_slice(&2_295_104u32.to_be_bytes());
+        d.extend_from_slice(&[0x26 << 2, 0, 0, 0]); // DVD+RW background format
+        let c = parse_format_capacities(&d).unwrap();
+        assert_eq!(c.current.blocks, 2_295_104);
+        assert_eq!(c.current.descriptor_type_name, "formatiert");
+        assert_eq!(c.formattable.len(), 1);
+        assert_eq!(c.formattable[0].format_type, Some(0x26));
+    }
+
+    #[test]
+    fn buffer_capacity_percentage() {
+        let mut d = vec![0u8; 12];
+        d[4..8].copy_from_slice(&1_048_576u32.to_be_bytes());
+        d[8..12].copy_from_slice(&262_144u32.to_be_bytes());
+        let b = parse_buffer_capacity(&d).unwrap();
+        assert_eq!(b.fill_percent(), 75, "three quarters used");
+        // A drive claiming more free than it has gets defaulted to half full, not believed.
+        d[8..12].copy_from_slice(&9_999_999u32.to_be_bytes());
+        assert_eq!(parse_buffer_capacity(&d).unwrap().fill_percent(), 50);
+    }
+
+    #[test]
+    fn write_speeds_are_listed_as_factors() {
+        let mut d = vec![0u8; 8];
+        for (wrc, kbps) in [(0u8, 1385u32), (1, 5540)] {
+            let mut desc = vec![0u8; 16];
+            desc[0] = wrc << 3;
+            desc[4..8].copy_from_slice(&2_295_103u32.to_be_bytes());
+            desc[8..12].copy_from_slice(&kbps.to_be_bytes());
+            desc[12..16].copy_from_slice(&kbps.to_be_bytes());
+            d.extend_from_slice(&desc);
+        }
+        // A descriptor that offers no write speed at all is not a choice we can present.
+        d.extend_from_slice(&[0u8; 16]);
+        let speeds = parse_write_speeds(&d).unwrap();
+        assert_eq!(speeds.len(), 2);
+        assert!((speeds[0].factor() - 1.0).abs() < 0.01);
+        assert!((speeds[1].factor() - 4.0).abs() < 0.01);
+        assert_eq!(speeds[1].wrc, 1);
+    }
+
+    #[test]
+    fn write_parameters_page_yields_the_length_to_send_back() {
+        let mut d = vec![0u8; 8]; // mode parameter header, no block descriptors
+        d.extend_from_slice(&[0x05, 0x32, 0x42, 0x05, 0x08, 0x00]);
+        let p = parse_write_parameters_page(&d).unwrap();
+        assert_eq!(p.page_len, 0x32, "this is what MODE SELECT has to echo");
+        assert_eq!(p.write_type, 2);
+        assert!(p.underrun_proof && !p.test_write);
+        assert_eq!(p.data_block_type, 8);
+        // A reply carrying a different page is not ours to interpret.
+        let mut wrong = vec![0u8; 8];
+        wrong.extend_from_slice(&[0x2A, 0x32, 0, 0, 0, 0]);
+        assert!(parse_write_parameters_page(&wrong).is_none());
     }
 
     #[test]

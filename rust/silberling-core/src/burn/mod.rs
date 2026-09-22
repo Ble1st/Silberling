@@ -4,7 +4,20 @@
 //! from a disc in the drive to a blank – see `KONZEPT-BRENNEN.md` §1. That is why the image side
 //! will get its own trait instead of reusing [`crate::source::SectorSource`].
 //!
-//! Status: step 7.0 – the profile recipes are written down in [`recipe`], nothing executes yet.
+//! Long-running commands are sent with their IMMED bit so the drive answers at once and does the
+//! work in the background. We then poll TEST UNIT READY until it stops reporting "not ready,
+//! operation in progress" – which also gives us a progress percentage from the sense data.
+//!
+//! Without IMMED the command simply blocks, and a USB bulk transfer that blocks for forty minutes
+//! is indistinguishable from a dead drive – exactly the failure mode Phase 6 was built to avoid.
+//!
+//! **There is no single IMMED constant**, which is the trap: the bit sits at a different place in
+//! every command (bit 1 in SYNCHRONIZE CACHE, bit 0 in CLOSE TRACK/SESSION, bit 4 in BLANK, and in
+//! the *parameter list* rather than the CDB for FORMAT UNIT). Each builder in
+//! [`crate::scsi::cdb`] therefore takes `immed` as an argument and places it itself.
+//!
+//! Status: steps 7.0 (profile recipes in [`recipe`]) and 7.1 (CDBs and parsers in
+//! [`crate::scsi`]) are done. Nothing executes yet – no code here talks to a drive.
 
 pub mod recipe;
 
@@ -33,12 +46,3 @@ pub mod timeout {
     pub const AFTER_CLOSE: Duration = Duration::from_secs(3600);
     pub const AFTER_FORMAT: Duration = Duration::from_secs(5 * 3600);
 }
-
-/// Long-running commands are sent with the IMMED bit (byte 1, bit 0) so the drive answers at once
-/// and does the work in the background. We then poll TEST UNIT READY until it stops reporting
-/// "not ready, operation in progress" – which also gives us a progress percentage in the sense
-/// data (ASC 0x04/0x04 and friends carry it in the sense key specific bytes).
-///
-/// Without IMMED the command simply blocks, and a USB bulk transfer that blocks for forty minutes
-/// is indistinguishable from a dead drive – exactly the failure mode Phase 6 was built to avoid.
-pub const IMMED: u8 = 0x01;
