@@ -103,7 +103,7 @@ fn step<T>(d: &mut SgDrive, title: &str, cdb: &[u8], alloc: usize, parse: impl F
     println!("   CDB: {}", silberling_core::hex::bytes(cdb));
     match d.exec(cdb, alloc) {
         Ok(data) => {
-            println!("   {} Bytes: {}", data.len(), silberling_core::hex::bytes(&data[..data.len().min(64)]));
+            println!("   {} Bytes: {}", data.len(), silberling_core::hex::bytes(&data));
             match parse(&data) {
                 Some(v) => println!("   → {}", show(&v)),
                 None => println!("   → Parser hat abgelehnt (zu kurz oder unerwartetes Format)"),

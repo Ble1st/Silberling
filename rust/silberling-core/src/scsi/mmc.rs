@@ -1109,6 +1109,102 @@ mod tests {
         assert!(parse_write_parameters_page(&wrong).is_none());
     }
 
+    /// Answers a real HL-DT-ST GP57ES40 (fw RF01) gave with a blank CD-R in the tray, captured
+    /// over SG_IO on 2026-09-22. Fixtures we invent can agree with a parser that is wrong; these
+    /// cannot.
+    mod real_gp57es40_with_blank_cdr {
+        use super::*;
+
+        #[test]
+        fn inquiry() {
+            let d = [
+                0x05, 0x80, 0x00, 0x32, 0x5B, 0x00, 0x00, 0x00, 0x48, 0x4C, 0x2D, 0x44, 0x54, 0x2D, 0x53, 0x54, 0x44, 0x56, 0x44, 0x52, 0x41, 0x4D,
+                0x20, 0x47, 0x50, 0x35, 0x37, 0x45, 0x53, 0x34, 0x30, 0x20, 0x52, 0x46, 0x30, 0x31,
+            ];
+            let i = parse_inquiry(&d).unwrap();
+            assert_eq!(i.vendor, "HL-DT-ST");
+            assert_eq!(i.product, "DVDRAM GP57ES40");
+            assert_eq!(i.revision, "RF01");
+            assert!(i.removable);
+        }
+
+        #[test]
+        fn disc_information_of_a_blank() {
+            let d = [
+                0x00, 0x20, 0x00, 0x01, 0x01, 0x01, 0x01, 0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x61, 0x1A, 0x42, 0x00, 0x4F,
+                0x3B, 0x47, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            ];
+            let i = parse_disc_info(&d).unwrap();
+            assert_eq!(i.status_code, 0, "blank");
+            assert_eq!(i.disc_status, "leer");
+            assert!(!i.erasable, "a CD-R is not erasable");
+            assert_eq!(i.sessions, 1);
+            assert_eq!((i.first_track, i.last_track), (1, 1));
+        }
+
+        #[test]
+        fn track_information_of_a_blank() {
+            let d = [
+                0x00, 0x22, 0x01, 0x01, 0x00, 0x04, 0x4F, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x7D, 0xA4, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x05, 0x7D, 0xA4, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            ];
+            let t = parse_track_info(&d).unwrap();
+            assert_eq!((t.track, t.session), (1, 1));
+            assert!(t.blank && t.nwa_valid && !t.damage);
+            assert_eq!(t.next_writable, 0);
+            // 359 844 blocks – a plain 80-minute CD-R, and the number the burn has to fit into.
+            assert_eq!(t.free_blocks, 359_844);
+            assert_eq!(t.track_size, 359_844);
+        }
+
+        /// The page the drive had loaded by itself: write type 1 (TAO), track mode 4 (data),
+        /// block type 8 (Mode 1, 2048 B), BUFE on. `burn::recipe::mode_page_5` builds the same
+        /// bytes for a CD – that agreement is the point of this test.
+        #[test]
+        fn write_parameters_page_the_drive_had_loaded() {
+            let d = [
+                0x00, 0x3A, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x32, 0x41, 0xC4, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x96,
+            ];
+            let p = parse_write_parameters_page(&d).unwrap();
+            assert_eq!(p.page_len, 0x32);
+            assert_eq!(p.write_type, 1, "TAO");
+            assert_eq!(p.track_mode, 4, "data track");
+            assert_eq!(p.data_block_type, 8, "Mode 1, 2048 bytes");
+            assert!(p.underrun_proof && !p.test_write);
+        }
+
+        #[test]
+        fn buffer_capacity_at_rest() {
+            let d = [0x00, 0x0A, 0x00, 0x00, 0x00, 0x09, 0x6F, 0xE0, 0x00, 0x00, 0x00, 0x00];
+            let b = parse_buffer_capacity(&d).unwrap();
+            assert_eq!(b.length, 618_464);
+            // At rest the drive reports nothing available, which reads as "100 % full". The
+            // number only means something while a burn is running – the burn screen has to say
+            // so rather than show a scary full bar.
+            assert_eq!(b.available, 0);
+            assert_eq!(b.fill_percent(), 100);
+        }
+
+        #[test]
+        fn write_speeds_are_cd_speeds() {
+            let mut d = vec![0x00, 0x00, 0x00, 0x34, 0x00, 0x00, 0x00, 0x00];
+            for (wrc, kbps) in [(1u8, 4233u32), (1, 2822), (0, 1764)] {
+                let mut desc = vec![0u8; 16];
+                desc[0] = wrc << 3;
+                desc[4..8].copy_from_slice(&359_846u32.to_be_bytes());
+                desc[8..12].copy_from_slice(&kbps.to_be_bytes());
+                desc[12..16].copy_from_slice(&kbps.to_be_bytes());
+                d.extend_from_slice(&desc);
+            }
+            let speeds = parse_write_speeds(&d).unwrap();
+            assert_eq!(speeds.len(), 3);
+            // 4233 kB/s is 28x on a CD and would be a nonsensical 3.1x against the DVD base.
+            assert!((speeds[0].factor_for(0x09) - 28.2).abs() < 0.1);
+            assert!((speeds[0].factor_for(0x11) - 3.1).abs() < 0.1, "the wrong base, kept as a warning");
+        }
+    }
+
     #[test]
     fn copyright_regions() {
         let cr = parse_dvd_copyright(&[0, 6, 0, 0, 1, 0xFD, 0, 0]).unwrap();

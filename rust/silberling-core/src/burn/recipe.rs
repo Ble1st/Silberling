@@ -11,8 +11,8 @@
 
 use serde::Serialize;
 
-/// The media profiles we are willing to write. Everything else (CD, BD, DVD-RAM, DL) is read-only
-/// for us – see [`Profile::from_mmc`].
+/// The media profiles we are willing to write. Everything else (BD, DVD-RAM, dual layer) is
+/// read-only for us – see [`Profile::from_mmc`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Profile {
     /// 0x11 – DVD-R, sequential recording, write once.
@@ -25,6 +25,10 @@ pub enum Profile {
     DvdPlusR,
     /// 0x1A – DVD+RW (needs FORMAT UNIT once, then random writes).
     DvdPlusRw,
+    /// 0x09 – CD-R, write once. Useless for DVD-Video, but it is a data disc like any other.
+    CdR,
+    /// 0x0A – CD-RW (needs BLANK before re-use).
+    CdRw,
 }
 
 impl Profile {
@@ -35,6 +39,8 @@ impl Profile {
             0x13 => Profile::DvdMinusRwRestricted,
             0x1B => Profile::DvdPlusR,
             0x1A => Profile::DvdPlusRw,
+            0x09 => Profile::CdR,
+            0x0A => Profile::CdRw,
             _ => return None,
         })
     }
@@ -47,18 +53,25 @@ impl Profile {
             Profile::DvdMinusRwRestricted => "DVD-RW (Restricted Overwrite)",
             Profile::DvdPlusR => "DVD+R",
             Profile::DvdPlusRw => "DVD+RW",
+            Profile::CdR => "CD-R",
+            Profile::CdRw => "CD-RW",
         }
     }
 
+    /// A CD counts its speeds in 150 kB/s and knows nothing of ECC blocks or DAO reservations.
+    pub fn is_cd(self) -> bool {
+        matches!(self, Profile::CdR | Profile::CdRw)
+    }
+
     pub fn rewritable(self) -> bool {
-        !matches!(self, Profile::DvdMinusR | Profile::DvdPlusR)
+        !matches!(self, Profile::DvdMinusR | Profile::DvdPlusR | Profile::CdR)
     }
 
     /// Only DVD-R/-RW honour the Test Write bit of mode page 05 – the plus formats have no
     /// simulation mode at all (`mmc_compose_mode_page_5` bails out for them, and there is no other
     /// place where a simulate flag could go). This is why the test plan starts on a minus medium.
     pub fn can_simulate(self) -> bool {
-        matches!(self, Profile::DvdMinusR | Profile::DvdMinusRwSeq | Profile::DvdMinusRwRestricted)
+        !matches!(self, Profile::DvdPlusR | Profile::DvdPlusRw)
     }
 }
 
@@ -73,6 +86,8 @@ pub enum WriteType {
     /// Write Type 0 with fixed packets of 16 sectors. Needed for restricted overwrite, and the
     /// fallback if a drive refuses DAO.
     Packet,
+    /// Write Type 1, "Track at once" – the CD way. One data track, then close.
+    Tao,
 }
 
 /// One step of a burn, in the order it has to happen. `burn/mod.rs` matches on this; keeping it a
@@ -162,6 +177,21 @@ pub fn recipe(profile: Profile, write_type: WriteType, finalize: bool) -> Vec<St
             steps.push(Step::WriteData);
             steps.push(Step::SyncCache);
         }
+        Profile::CdR | Profile::CdRw => {
+            // Track at once: one data track, closed, then the session. No reservation – the CD
+            // world never needed the track length up front.
+            steps.push(Step::SelectWriteParams);
+            steps.push(Step::ReadNwa);
+            steps.push(Step::WriteData);
+            steps.push(Step::SyncCache);
+            // libburn closes the *incomplete* track by number 0xFF here (`write.c:
+            // burn_write_close_track`), with a comment that this is what finally produced
+            // readable tracks where MMC-3's reading of it did not.
+            steps.push(close_track_session(0, 0xFF));
+            if finalize {
+                steps.push(close_track_session(1, 0));
+            }
+        }
     }
     steps
 }
@@ -238,12 +268,25 @@ pub fn mode_page_5(profile: Profile, write_type: WriteType, p: &WriteParams, pag
             }
         }
         Profile::DvdPlusR | Profile::DvdPlusRw => return None,
+        Profile::CdR | Profile::CdRw => {
+            // BUFE | Test Write | write type 1 (TAO). Confirmed against a GP57ES40, which had
+            // exactly this page loaded for a blank CD-R: 0x41 0xC4 0x08.
+            pd[2] = (u8::from(p.underrun_proof) << 6) | (u8::from(p.simulate) << 4) | 1;
+            // Multi-session, track mode 4 = data track. The drive's own default had the
+            // multi-session bits set, so a later session stays possible.
+            pd[3] = ((3 * u8::from(p.multi)) << 6) | 0x04;
+            // Audio pause length, 150 blocks – the drive keeps this even on a data disc.
+            if pd.len() > 15 {
+                pd[15] = 150;
+            }
+        }
     }
     Some(pd)
 }
 
 /// One ECC block on a DVD: 16 sectors = 32 KiB. Every write has to be a multiple of this, and a
-/// reserved track size gets rounded up to it.
+/// reserved track size gets rounded up to it. A CD has no such block – there the chunk size is
+/// only about throughput.
 pub const ECC_SECTORS: u32 = 16;
 pub const ECC_BYTES: u32 = ECC_SECTORS * 2048;
 
@@ -349,9 +392,55 @@ mod tests {
     }
 
     #[test]
+    fn cd_recipe_is_track_at_once() {
+        let steps = recipe(Profile::CdR, WriteType::Tao, true);
+        assert_eq!(
+            steps,
+            vec![
+                Step::SelectWriteParams,
+                Step::ReadNwa,
+                Step::WriteData,
+                Step::SyncCache,
+                // The incomplete track is closed by number 0xFF, as libburn does.
+                Step::Close { func: 0b001, track: 0xFF },
+                Step::Close { func: 0b010, track: 0 },
+            ]
+        );
+        assert!(!steps.contains(&Step::ReserveTrack), "a CD track needs no reservation");
+    }
+
+    /// The page a real GP57ES40 had loaded for a blank CD-R was `05 32 41 C4 08` with 150 in the
+    /// audio-pause byte. Our builder has to produce exactly that.
+    #[test]
+    fn mode_page_5_for_cd_matches_the_drives_own() {
+        let p = WriteParams { underrun_proof: true, simulate: false, multi: true, ..Default::default() };
+        let pd = mode_page_5(Profile::CdR, WriteType::Tao, &p, 0x32).unwrap();
+        assert_eq!(pd[0], 0x05);
+        assert_eq!(pd[1], 0x32);
+        assert_eq!(pd[2], 0x41, "BUFE | write type 1 (TAO)");
+        assert_eq!(pd[3], 0xC4, "multi-session | track mode 4 (data)");
+        assert_eq!(pd[4], 0x08, "Mode 1, 2048 bytes");
+        assert_eq!(pd[15], 150, "audio pause length, kept even on a data disc");
+        // Simulating a CD sets the same Test Write bit as on a DVD.
+        let sim = WriteParams { simulate: true, multi: true, ..Default::default() };
+        assert_eq!(mode_page_5(Profile::CdR, WriteType::Tao, &sim, 0x32).unwrap()[2], 0x51);
+    }
+
+    #[test]
+    fn cd_profiles_are_recognised() {
+        assert_eq!(Profile::from_mmc(0x09), Some(Profile::CdR));
+        assert_eq!(Profile::from_mmc(0x0A), Some(Profile::CdRw));
+        assert_eq!(Profile::from_mmc(0x08), None, "a pressed CD is not writable");
+        assert!(Profile::CdR.is_cd() && !Profile::CdR.rewritable());
+        assert!(Profile::CdRw.rewritable());
+        assert!(!Profile::DvdMinusR.is_cd());
+    }
+
+    #[test]
     fn only_minus_media_can_simulate() {
         assert!(Profile::DvdMinusR.can_simulate());
-        assert!(!Profile::DvdPlusR.can_simulate());
+        assert!(Profile::CdR.can_simulate(), "the drive reported TestWrite for the CD-R");
+        assert!(!Profile::DvdPlusR.can_simulate(), "the plus formats have no simulation mode");
         assert!(!Profile::DvdPlusRw.can_simulate());
     }
 

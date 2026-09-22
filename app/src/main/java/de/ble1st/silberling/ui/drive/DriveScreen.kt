@@ -400,7 +400,9 @@ private fun BlankCard(b: BlankInfo) {
                 b.discStatus?.let { add("Zustand" to if (b.erasable) "$it, löschbar" else it) }
                 b.capacityMib?.let { add("Kapazität" to "$it MiB (${b.capacityBlocks} Sektoren)") }
                 b.nextWritable?.let { add("Schreibposition" to "Sektor $it") }
-                if (b.speeds.isNotEmpty()) add("Geschwindigkeiten" to b.speeds.joinToString(", ") { it.label() })
+                if (b.speeds.isNotEmpty()) {
+                    add("Geschwindigkeiten" to b.speeds.joinToString(", ") { it.label(b.oneXKbps) } + " (1x = ${b.oneXKbps} kB/s)")
+                }
                 add("Underrun-Schutz" to if (b.underrunProof) "ja" else "nein")
                 add("Simulation möglich" to if (b.canSimulate) "ja" else "nein")
             }

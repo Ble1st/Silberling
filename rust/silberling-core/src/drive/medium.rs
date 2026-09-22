@@ -39,6 +39,9 @@ pub struct BlankInfo {
     pub damaged: bool,
     /// Write speeds the drive offers for this medium, slowest first.
     pub speeds: Vec<mmc::WriteSpeed>,
+    /// 1x in kB/s for this medium class (150 on a CD, 1385 on a DVD), so the UI can label the
+    /// speeds without knowing the profile table.
+    pub one_x_kbps: u32,
     /// Length the drive expects for mode page 05 – needed before we may send it.
     pub write_page_len: Option<u8>,
     pub underrun_proof: bool,
@@ -74,7 +77,8 @@ fn nwa_track(profile: Profile, last_track: u16) -> u32 {
     match profile {
         Profile::DvdMinusRwRestricted | Profile::DvdPlusRw => 1,
         Profile::DvdMinusR | Profile::DvdMinusRwSeq => last_track.max(1) as u32,
-        Profile::DvdPlusR => 0xFF,
+        // CD and DVD+R both answer about the "invisible" next track under 0xFF.
+        Profile::DvdPlusR | Profile::CdR | Profile::CdRw => 0xFF,
     }
 }
 
@@ -225,7 +229,7 @@ impl<I: UsbIo> Drive<I> {
         }
 
         // --- mode page 05 ----------------------------------------------------------------------
-        // Only the minus formats use it; asking a DVD+R drive about it proves nothing.
+        // Every format except the plus ones uses mode page 05 – CDs very much included.
         let mut write_page_len = None;
         if writable.is_some_and(|p| !matches!(p, Profile::DvdPlusR | Profile::DvdPlusRw)) {
             match self.exec_in(&cdb::mode_sense_10(cdb::MODE_PAGE_WRITE_PARAMETERS, 64), 64, T_NORMAL, true) {
@@ -256,6 +260,7 @@ impl<I: UsbIo> Drive<I> {
         let write_type = writable.map(|p| match p {
             // The overwritable formats have no disc-at-once; they simply take writes.
             Profile::DvdMinusRwRestricted | Profile::DvdPlusRw => WriteType::Packet,
+            Profile::CdR | Profile::CdRw => WriteType::Tao,
             _ => WriteType::Dao,
         });
         let (burnable, verdict) = verdict_for(writable, &disc, damaged, next_writable, write_page_len, &profile_name);
@@ -281,6 +286,7 @@ impl<I: UsbIo> Drive<I> {
             free_blocks,
             damaged,
             speeds,
+            one_x_kbps: one_x,
             write_page_len,
             underrun_proof,
             can_simulate,

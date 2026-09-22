@@ -170,12 +170,22 @@ Die Unterschiede sind nicht kosmetisch. Vier getrennte, je für sich getestete A
 **Stand 7.0 (2026-09-22): aus libburn 1.5.9 (`bfe1401`) ausgelesen und als `burn/recipe.rs`
 festgeschrieben, mit Host-Tests auf den Bitmustern.**
 
+**Ergänzt 2026-09-22: CD-R und CD-RW sind gleichberechtigte Brennziele** (Entscheidung des
+Nutzers). Für DVD-Video nützen sie nichts, als Datendisc sind sie derselbe Ablauf mit einem
+anderen Rezept – und sie sind das Medium, das gerade da ist. Die CD-Zeile unten ist gegen eine
+echte GP57ES40 geprüft: das Laufwerk hatte für einen leeren CD-R von sich aus genau diese Seite
+geladen (`05 32 41 C4 08`), `burn::recipe::mode_page_5` baut dieselben Bytes.
+Folge davon: **1x ist nicht konstant** – 150 kB/s auf CD, 1385 auf DVD. `mmc::one_x_kbps` und
+`WriteSpeed::factor_for` rechnen deshalb medienabhängig, und `BlankInfo` reicht den Wert bis in
+die UI durch.
+
 | Profil | Vorbereitung | Schreiben | Abschluss | Simulation? |
 |---|---|---|---|---|
 | **DVD-R** (0x11), **DVD-RW seq** (0x14) | MODE SENSE(10) Seite 05 (Seitenlänge lernen) → MODE SELECT(10): Write Type 2 (DAO), Track Mode 5, Data Block Type 8, BUFE → READ TRACK INFORMATION (NWA) → **RESERVE TRACK** über die aufgerundete Tracklänge | WRITE(10) ab NWA, lückenlos | SYNCHRONIZE CACHE → **CLOSE SESSION** (Func 0b010). **Kein CLOSE TRACK** – das gibt es nur beim inkrementellen Schreiben | **ja** (Test-Write-Bit, Page 05 Byte 2 Bit 4) |
 | **DVD-RW Restricted Overwrite** (0x13) | FORMAT UNIT „quick grow“ bis zur Schreibposition. **Keine** Mode Page 05 (MMC-5 7.5.2 verbietet sie hier; libburn baut sie, sendet sie aber nicht) | WRITE(10) frei adressierbar | nur SYNCHRONIZE CACHE | ja, aber unnötig – der Rohling ist wiederbeschreibbar |
 | **DVD+R** (0x1B) | **Gar keine Mode Page 05** – die Plus-Formate benutzen sie nicht. Nur READ TRACK INFORMATION → RESERVE TRACK | WRITE(10) in 16-Sektor-Vielfachen | SYNCHRONIZE CACHE → CLOSE TRACK (Func 0b001) → Finalisieren (Func 0b101, „minimal radius“). Track und Session gehören zusammen: jede Session ist hier ein logischer Track | **nein** – +R hat keinen Simulationsmodus |
 | **DVD+RW** (0x1A) | FORMAT UNIT (Background Format, `IMMED`) beim **ersten** Gebrauch, danach nie wieder | WRITE(10) frei adressierbar | nur SYNCHRONIZE CACHE | **nein** |
+| **CD-R** (0x09), **CD-RW** (0x0A) | MODE SELECT(10) Seite 05: Write Type 1 (TAO), Track Mode 4 (Daten), Data Block Type 8, BUFE → READ TRACK INFORMATION (Track 0xFF). CD-RW vorher ggf. BLANK | WRITE(10) ab NWA | SYNCHRONIZE CACHE → CLOSE TRACK (Func 0b001, **Track 0xFF** = der unfertige Track) → CLOSE SESSION (Func 0b010) | **ja** |
 
 Die offene Frage aus dem Erstentwurf („RESERVE TRACK bei DAO ja oder nein?“) ist damit beantwortet:
 **ja**, und zwar mit der auf die Chunk-Größe aufgerundeten Tracklänge, nach dem Setzen der
