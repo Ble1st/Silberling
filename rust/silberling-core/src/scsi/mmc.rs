@@ -726,22 +726,43 @@ pub fn parse_track_info(d: &[u8]) -> Option<TrackInfo> {
 /// READ FORMAT CAPACITIES (MMC-6 6.24). The first descriptor is the current capacity; the rest are
 /// formats the drive could produce. This – not the nominal "4.7 GB" – is the truth about how much
 /// fits, and it differs between DVD-R (2 298 496 blocks) and DVD+R (2 295 104).
+/// A format the drive could produce on this medium.
 #[derive(Debug, Clone, Serialize)]
-pub struct FormatCapacity {
+pub struct FormattableCapacity {
     pub blocks: u32,
-    /// 1 = unformatted, 2 = formatted, 3 = no medium. Only set on the current-capacity descriptor.
-    pub descriptor_type: u8,
-    pub descriptor_type_name: &'static str,
-    /// Format type of a formattable descriptor (0x00 full, 0x13 DVD-RW quick grow, 0x26 DVD+RW …).
-    pub format_type: Option<u8>,
+    /// 0x00 full, 0x13 DVD-RW quick grow, 0x26 DVD+RW background format …
+    pub format_type: u8,
     /// The three type-dependent parameter bytes.
     pub type_param: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct FormatCapacities {
-    pub current: FormatCapacity,
-    pub formattable: Vec<FormatCapacity>,
+    /// Blocks in the *current/maximum* capacity descriptor. Only a real medium capacity when
+    /// [`descriptor_type`] says so – see [`media_capacity`].
+    ///
+    /// [`descriptor_type`]: FormatCapacities::descriptor_type
+    /// [`media_capacity`]: FormatCapacities::media_capacity
+    pub blocks: u32,
+    /// 1 = unformatted, 2 = formatted, 3 = no medium present.
+    pub descriptor_type: u8,
+    pub descriptor_type_name: &'static str,
+    /// Block length in bytes – 2048 for everything we care about.
+    pub block_length: u32,
+    pub formattable: Vec<FormattableCapacity>,
+}
+
+impl FormatCapacities {
+    /// The capacity of the medium in the tray, or `None` when this descriptor does not describe
+    /// one.
+    ///
+    /// Type 3 ("no media present") is **not** a contradiction to a disc being inserted: a
+    /// GP57ES40 with a blank CD-R answers type 3 and reports 445 350 blocks, which is the
+    /// drive's maximum rather than the disc's 359 844. Taking that number would have us plan a
+    /// burn 170 MiB larger than the disc. Ask READ TRACK INFORMATION instead.
+    pub fn media_capacity(&self) -> Option<u32> {
+        matches!(self.descriptor_type, 1 | 2).then_some(self.blocks)
+    }
 }
 
 fn capacity_type_name(t: u8) -> &'static str {
@@ -759,28 +780,27 @@ pub fn parse_format_capacities(d: &[u8]) -> Option<FormatCapacities> {
     let list_len = *d.get(3)? as usize;
     let body = d.get(4..4 + list_len.min(d.len().saturating_sub(4)))?;
     let first = body.get(0..8)?;
-    let current = FormatCapacity {
-        blocks: be32(first, 0)?,
-        descriptor_type: first[4] & 0x03,
-        descriptor_type_name: capacity_type_name(first[4] & 0x03),
-        format_type: None,
-        type_param: u32::from_be_bytes([0, first[5], first[6], first[7]]),
-    };
+    // In the current/maximum descriptor bytes 5..8 are the block length; only in the formattable
+    // descriptors do they carry a type-dependent parameter.
     let formattable = body[8..]
         .as_chunks::<8>()
         .0
         .iter()
         .filter_map(|c| {
-            Some(FormatCapacity {
+            Some(FormattableCapacity {
                 blocks: be32(c, 0)?,
-                descriptor_type: 0,
-                descriptor_type_name: "formatierbar",
-                format_type: Some(c[4] >> 2),
+                format_type: c[4] >> 2,
                 type_param: u32::from_be_bytes([0, c[5], c[6], c[7]]),
             })
         })
         .collect();
-    Some(FormatCapacities { current, formattable })
+    Some(FormatCapacities {
+        blocks: be32(first, 0)?,
+        descriptor_type: first[4] & 0x03,
+        descriptor_type_name: capacity_type_name(first[4] & 0x03),
+        block_length: u32::from_be_bytes([0, first[5], first[6], first[7]]),
+        formattable,
+    })
 }
 
 /// READ BUFFER CAPACITY (MMC-6 6.6). Polled once a second while burning: a buffer that keeps
@@ -822,9 +842,22 @@ pub struct WriteSpeed {
 }
 
 impl WriteSpeed {
-    /// The speed as a DVD multiplier, the way every burner UI shows it.
-    pub fn factor(&self) -> f32 {
-        self.write_kbps as f32 / crate::scsi::cdb::DVD_1X_KBPS as f32
+    /// The speed as the multiplier a burner UI shows, against the 1x rate of `profile`.
+    ///
+    /// The base is not a constant: 1x is 1385 kB/s on a DVD but 150 kB/s on a CD. Dividing a CD
+    /// speed by the DVD base turns a 28x CD-R into "3.1x", which is what this code did until a
+    /// real drive with a real CD-R said otherwise.
+    pub fn factor_for(&self, profile: u16) -> f32 {
+        self.write_kbps as f32 / one_x_kbps(profile) as f32
+    }
+}
+
+/// 1x in kB/s for the medium class of `profile`: CDs count in 150 kB/s, everything else in the
+/// DVD rate. (Blu-ray would be 4496, but we neither read nor write it.)
+pub fn one_x_kbps(profile: u16) -> u32 {
+    match profile {
+        0x0008..=0x000A => 150,
+        _ => crate::scsi::cdb::DVD_1X_KBPS,
     }
 }
 
@@ -1005,10 +1038,24 @@ mod tests {
         d.extend_from_slice(&2_295_104u32.to_be_bytes());
         d.extend_from_slice(&[0x26 << 2, 0, 0, 0]); // DVD+RW background format
         let c = parse_format_capacities(&d).unwrap();
-        assert_eq!(c.current.blocks, 2_295_104);
-        assert_eq!(c.current.descriptor_type_name, "formatiert");
+        assert_eq!(c.blocks, 2_295_104);
+        assert_eq!(c.descriptor_type_name, "formatiert");
+        assert_eq!(c.media_capacity(), Some(2_295_104));
         assert_eq!(c.formattable.len(), 1);
-        assert_eq!(c.formattable[0].format_type, Some(0x26));
+        assert_eq!(c.formattable[0].format_type, 0x26);
+    }
+
+    /// What a GP57ES40 really answers with a blank CD-R in the tray: descriptor type 3 and the
+    /// drive's own maximum, not the disc's capacity. Believing it would plan a burn 170 MiB too
+    /// large.
+    #[test]
+    fn format_capacities_of_type_3_describe_the_drive_not_the_disc() {
+        let d = [0x00, 0x00, 0x00, 0x08, 0x00, 0x06, 0xCB, 0xA6, 0x03, 0x00, 0x08, 0x00];
+        let c = parse_format_capacities(&d).unwrap();
+        assert_eq!(c.blocks, 445_350);
+        assert_eq!(c.descriptor_type, 3);
+        assert_eq!(c.block_length, 2048, "bytes 5..8 are the block length here, not a parameter");
+        assert_eq!(c.media_capacity(), None, "must not be used as the disc capacity");
     }
 
     #[test]
@@ -1038,8 +1085,12 @@ mod tests {
         d.extend_from_slice(&[0u8; 16]);
         let speeds = parse_write_speeds(&d).unwrap();
         assert_eq!(speeds.len(), 2);
-        assert!((speeds[0].factor() - 1.0).abs() < 0.01);
-        assert!((speeds[1].factor() - 4.0).abs() < 0.01);
+        assert!((speeds[0].factor_for(0x11) - 1.0).abs() < 0.01, "DVD: 1x = 1385 kB/s");
+        assert!((speeds[1].factor_for(0x11) - 4.0).abs() < 0.01);
+        // The same numbers on a CD-R are 9x and 37x – 1x is 150 kB/s there.
+        assert!((speeds[0].factor_for(0x09) - 9.2).abs() < 0.1, "CD: 1x = 150 kB/s");
+        assert_eq!(one_x_kbps(0x09), 150);
+        assert_eq!(one_x_kbps(0x11), 1385);
         assert_eq!(speeds[1].wrc, 1);
     }
 

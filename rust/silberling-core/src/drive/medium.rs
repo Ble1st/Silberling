@@ -176,33 +176,51 @@ impl<I: UsbIo> Drive<I> {
             Ok(d) => {
                 debug!("READ FORMAT CAPACITIES: {}", hex::bytes(&d));
                 if let Some(fc) = mmc::parse_format_capacities(&d) {
-                    info!("Kapazität: {} Blöcke ({}), {} formatierbare Varianten", fc.current.blocks, fc.current.descriptor_type_name, fc.formattable.len());
+                    info!(
+                        "Kapazität laut Laufwerk: {} Blöcke à {} B ({}), {} formatierbare Varianten",
+                        fc.blocks,
+                        fc.block_length,
+                        fc.descriptor_type_name,
+                        fc.formattable.len()
+                    );
                     for f in &fc.formattable {
-                        debug!("  formatierbar: {} Blöcke, Format-Typ {:?}, Parameter {}", f.blocks, f.format_type.map(|t| format!("0x{t:02X}")), f.type_param);
+                        debug!("  formatierbar: {} Blöcke, Format-Typ 0x{:02X}, Parameter {}", f.blocks, f.format_type, f.type_param);
                     }
-                    capacity_blocks = Some(fc.current.blocks);
-                    capacity_source = "READ FORMAT CAPACITIES".into();
+                    match fc.media_capacity() {
+                        Some(b) => {
+                            capacity_blocks = Some(b);
+                            capacity_source = "READ FORMAT CAPACITIES".into();
+                        }
+                        // Type 3 means the number describes the drive, not the disc – ignore it.
+                        None => info!("Diese Angabe beschreibt nicht das eingelegte Medium ({}) – sie wird nicht verwendet", fc.descriptor_type_name),
+                    }
                 }
             }
             Err(e) if e.is_disconnected() => return Err(e),
             Err(e) => debug!("READ FORMAT CAPACITIES fehlgeschlagen: {e}"),
         }
-        // Fall back to what the track says it has free – on a blank that is the whole disc.
+        // What the track says it has free is the more trustworthy number of the two on a blank,
+        // and the only one left when the drive answered about itself rather than the disc.
         if capacity_blocks.is_none()
             && let Some(free) = free_blocks
         {
             capacity_blocks = Some(free);
-            capacity_source = "freie Blöcke des Tracks".into();
+            capacity_source = "freie Blöcke des Tracks (READ TRACK INFORMATION)".into();
         }
 
         // --- speeds ---------------------------------------------------------------------------
         let speeds = self.write_speeds(&mut hints)?;
+        let one_x = mmc::one_x_kbps(profile.unwrap_or(0));
         if speeds.is_empty() {
             debug!("Keine Schreibgeschwindigkeiten gemeldet");
         } else {
             info!(
-                "Schreibgeschwindigkeiten: {}",
-                speeds.iter().map(|s| format!("{:.1}x ({} kB/s)", s.factor(), s.write_kbps)).collect::<Vec<_>>().join(", ")
+                "Schreibgeschwindigkeiten (1x = {one_x} kB/s): {}",
+                speeds
+                    .iter()
+                    .map(|s| format!("{:.1}x ({} kB/s)", s.factor_for(profile.unwrap_or(0)), s.write_kbps))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             );
         }
 
@@ -402,10 +420,11 @@ mod tests {
         d
     }
 
-    fn format_capacities(blocks: u32) -> Vec<u8> {
+    /// `kind`: 2 = formatted (describes the disc), 3 = no media present (describes the drive).
+    fn format_capacities(blocks: u32, kind: u8) -> Vec<u8> {
         let mut d = vec![0u8, 0, 0, 8];
         d.extend_from_slice(&blocks.to_be_bytes());
-        d.extend_from_slice(&[0x02, 0, 0, 0]);
+        d.extend_from_slice(&[kind, 0x00, 0x08, 0x00]);
         d
     }
 
@@ -436,7 +455,7 @@ mod tests {
             (1, config_dvd_minus_r()),
             (2, disc_info(0, false)),
             (3, track_info(0, 2_298_496, true, false)),
-            (4, format_capacities(2_298_496)),
+            (4, format_capacities(2_298_496, 2)),
             (5, speeds[..8].to_vec()),
             (6, speeds),
             (7, mode_page_5(0x32)),
@@ -459,7 +478,7 @@ mod tests {
         assert!(info.underrun_proof, "feature 0x002F says BUF");
         assert!(info.can_simulate, "DVD-R plus a drive offering Test Write");
         assert_eq!(info.speeds.len(), 2);
-        assert!((info.speeds[0].factor() - 1.0).abs() < 0.01, "slowest first");
+        assert!((info.speeds[0].factor_for(0x11) - 1.0).abs() < 0.01, "slowest first");
     }
 
     #[test]
@@ -495,7 +514,7 @@ mod tests {
         let mut steps = vec![Step::Control(Ok(vec![0]))];
         steps.extend(ok(1, d));
         steps.extend(ok(2, disc_info(2, false)));
-        steps.extend(ok(3, format_capacities(2_295_104)));
+        steps.extend(ok(3, format_capacities(2_295_104, 2)));
         steps.extend(ok(4, performance(&[])[..8].to_vec()));
         steps.extend(ok(5, performance(&[])));
         let info = Drive::open(FakeUsb::new(steps), EP, "Test").inspect_medium().unwrap();
