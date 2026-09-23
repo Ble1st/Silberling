@@ -81,7 +81,7 @@ impl Profile {
         }
     }
 
-    /// A CD counts its speeds in 150 kB/s and knows nothing of ECC blocks or DAO reservations.
+    /// A CD counts its speeds in 176.4 kB/s (raw frames) and knows nothing of ECC blocks or DAO reservations.
     pub fn is_cd(self) -> bool {
         matches!(self, Profile::CdR | Profile::CdRw)
     }

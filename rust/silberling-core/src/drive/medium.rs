@@ -39,9 +39,9 @@ pub struct BlankInfo {
     pub damaged: bool,
     /// Write speeds the drive offers for this medium, slowest first.
     pub speeds: Vec<mmc::WriteSpeed>,
-    /// 1x in kB/s for this medium class (150 on a CD, 1385 on a DVD), so the UI can label the
+    /// 1x in kB/s for this medium class (176.4 on a CD, 1385 on a DVD), so the UI can label the
     /// speeds without knowing the profile table.
-    pub one_x_kbps: u32,
+    pub one_x_kbps: f32,
     /// Length the drive expects for mode page 05 – needed before we may send it.
     pub write_page_len: Option<u8>,
     pub underrun_proof: bool,

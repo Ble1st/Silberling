@@ -849,20 +849,34 @@ pub struct WriteSpeed {
 impl WriteSpeed {
     /// The speed as the multiplier a burner UI shows, against the 1x rate of `profile`.
     ///
-    /// The base is not a constant: 1x is 1385 kB/s on a DVD but 150 kB/s on a CD. Dividing a CD
-    /// speed by the DVD base turns a 28x CD-R into "3.1x", which is what this code did until a
+    /// The base is not a constant: 1x is 1385 kB/s on a DVD but 176.4 kB/s on a CD. Dividing a CD
+    /// speed by the DVD base turns a 24x CD-R into "3.1x", which is what this code did until a
     /// real drive with a real CD-R said otherwise.
     pub fn factor_for(&self, profile: u16) -> f32 {
-        self.write_kbps as f32 / one_x_kbps(profile) as f32
+        self.write_kbps as f32 / one_x_kbps(profile)
     }
 }
 
-/// 1x in kB/s for the medium class of `profile`: CDs count in 150 kB/s, everything else in the
-/// DVD rate. (Blu-ray would be 4496, but we neither read nor write it.)
-pub fn one_x_kbps(profile: u16) -> u32 {
+/// 1x in kB/s for the medium class of `profile`, as drives count their speeds.
+///
+/// **CD: 176.4, not 150.** The drive counts raw frames – 75 per second at 2352 bytes – and libburn
+/// agrees (`libburn.h`: "1xCD = 176.4 k/s"). 150 is the *user data* rate of a data CD (75 × 2048
+/// bytes = 150 KiB/s); with it, a GP57ES40's 10x/16x/24x showed up as 11.8x/18.8x/28.2x until the
+/// first simulated burn measured exactly 10x. See [`user_data_one_x_kbps`] for the other number.
+/// (Blu-ray would be 4496, but we neither read nor write it.)
+pub fn one_x_kbps(profile: u16) -> f32 {
     match profile {
-        0x0008..=0x000A => 150,
-        _ => crate::scsi::cdb::DVD_1X_KBPS,
+        0x0008..=0x000A => 176.4,
+        _ => crate::scsi::cdb::DVD_1X_KBPS as f32,
+    }
+}
+
+/// 1x as **user data** in kB/s (1000 bytes), i.e. what a burn of 2048-byte sectors measures: on a
+/// CD 75 sectors × 2048 bytes = 153.6 kB/s; on a DVD the 1385 kB/s already are user data.
+pub fn user_data_one_x_kbps(profile: u16) -> f64 {
+    match profile {
+        0x0008..=0x000A => 75.0 * 2048.0 / 1000.0,
+        _ => f64::from(crate::scsi::cdb::DVD_1X_KBPS),
     }
 }
 
@@ -1092,10 +1106,11 @@ mod tests {
         assert_eq!(speeds.len(), 2);
         assert!((speeds[0].factor_for(0x11) - 1.0).abs() < 0.01, "DVD: 1x = 1385 kB/s");
         assert!((speeds[1].factor_for(0x11) - 4.0).abs() < 0.01);
-        // The same numbers on a CD-R are 9x and 37x – 1x is 150 kB/s there.
-        assert!((speeds[0].factor_for(0x09) - 9.2).abs() < 0.1, "CD: 1x = 150 kB/s");
-        assert_eq!(one_x_kbps(0x09), 150);
-        assert_eq!(one_x_kbps(0x11), 1385);
+        // The same numbers on a CD-R are 7.9x and 31x – 1x is 176.4 kB/s there.
+        assert!((speeds[0].factor_for(0x09) - 7.85).abs() < 0.01, "CD: 1x = 176.4 kB/s");
+        assert_eq!(one_x_kbps(0x09), 176.4);
+        assert_eq!(one_x_kbps(0x11), 1385.0);
+        assert!((user_data_one_x_kbps(0x09) - 153.6).abs() < 1e-9);
         assert_eq!(speeds[1].wrc, 1);
     }
 
@@ -1204,8 +1219,12 @@ mod tests {
             }
             let speeds = parse_write_speeds(&d).unwrap();
             assert_eq!(speeds.len(), 3);
-            // 4233 kB/s is 28x on a CD and would be a nonsensical 3.1x against the DVD base.
-            assert!((speeds[0].factor_for(0x09) - 28.2).abs() < 0.1);
+            // 4233/2822/1764 kB/s are the standard 24x/16x/10x on a CD – confirmed by the first
+            // simulated burn, which measured 10x of user data at 1764 – and would be a
+            // nonsensical 3.1x against the DVD base.
+            assert!((speeds[0].factor_for(0x09) - 24.0).abs() < 0.01);
+            assert!((speeds[1].factor_for(0x09) - 16.0).abs() < 0.01);
+            assert!((speeds[2].factor_for(0x09) - 10.0).abs() < 0.01);
             assert!((speeds[0].factor_for(0x11) - 3.1).abs() < 0.1, "the wrong base, kept as a warning");
         }
     }

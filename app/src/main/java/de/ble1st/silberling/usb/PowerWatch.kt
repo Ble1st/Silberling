@@ -149,11 +149,16 @@ object PowerWatch {
      */
     fun checkExternalSupply(context: Context, moment: String): PowerCheck {
         val s = take(context)
-        val external = s.plugged != "Akku" && s.plugged != "?" || s.currentNow >= 0
-        val verdict = if (external) {
-            "Quelle ${s.plugged}, CURRENT_NOW ${s.currentNow} ≥ 0 oder geladen → externe Versorgung bestätigt"
-        } else {
-            "Entladung (CURRENT_NOW ${s.currentNow}, Quelle ${s.plugged}) → externe Versorgung nicht nachgewiesen"
+        val plugged = s.plugged != "Akku" && s.plugged != "?"
+        val notDischarging = s.currentNow >= 0
+        val external = plugged || notDischarging
+        // Say which of the two criteria carried the verdict – a phone at 100 % on a powered hub
+        // is "plugged" but still shows a small negative current (it has stopped charging).
+        val verdict = when {
+            plugged && notDischarging -> "Quelle ${s.plugged}, CURRENT_NOW ${s.currentNow} (lädt) → externe Versorgung bestätigt"
+            plugged -> "Quelle ${s.plugged} (Handy hängt am Strom), CURRENT_NOW ${s.currentNow} bei Akku ${s.level} % → externe Versorgung bestätigt"
+            notDischarging -> "Quelle ${s.plugged}, aber CURRENT_NOW ${s.currentNow} ≥ 0 → externe Versorgung bestätigt"
+            else -> "Quelle Akku, Entladung CURRENT_NOW ${s.currentNow} → externe Versorgung nicht nachgewiesen"
         }
         if (external) SLog.i(TAG, "Stromprüfung ($moment): $verdict") else SLog.w(TAG, "Stromprüfung ($moment): $verdict")
         return PowerCheck(external, s.line())

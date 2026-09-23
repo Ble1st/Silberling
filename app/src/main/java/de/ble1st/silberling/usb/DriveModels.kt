@@ -294,8 +294,8 @@ data class BlankInfo(
     val capacityBlocks: Long?,
     val nextWritable: Long?,
     val speeds: List<WriteSpeed>,
-    /** 1x in kB/s for this medium: 150 on a CD, 1385 on a DVD. */
-    val oneXKbps: Long,
+    /** 1x in kB/s for this medium: 176.4 on a CD (raw frames, as drives count), 1385 on a DVD. */
+    val oneXKbps: Double,
     val underrunProof: Boolean,
     val canSimulate: Boolean,
     val burnable: Boolean,
@@ -316,7 +316,7 @@ data class BlankInfo(
             speeds = o.optJSONArray("speeds").let { a ->
                 if (a == null) emptyList() else (0 until a.length()).map { WriteSpeed.from(a.getJSONObject(it)) }
             },
-            oneXKbps = o.optLong("one_x_kbps", 1385),
+            oneXKbps = o.optDouble("one_x_kbps", 1385.0),
             underrunProof = o.optBoolean("underrun_proof"),
             canSimulate = o.optBoolean("can_simulate"),
             burnable = o.optBoolean("burnable"),
@@ -328,14 +328,14 @@ data class BlankInfo(
 }
 
 /**
- * One write speed the drive offers. The multiplier needs the medium's own 1x rate – 150 kB/s on a
+ * One write speed the drive offers. The multiplier needs the medium's own 1x rate – 176.4 kB/s on a
  * CD, 1385 on a DVD – so it is passed in rather than baked in.
  */
 data class WriteSpeed(val kbps: Long) {
-    fun factor(oneXKbps: Long): Double = kbps / oneXKbps.toDouble()
+    fun factor(oneXKbps: Double): Double = kbps / oneXKbps
 
     /** "4,0x" – the way every burner shows it. */
-    fun label(oneXKbps: Long): String = "%.1fx".format(factor(oneXKbps))
+    fun label(oneXKbps: Double): String = "%.1fx".format(factor(oneXKbps))
 
     companion object {
         fun from(o: JSONObject) = WriteSpeed(o.optLong("write_kbps"))

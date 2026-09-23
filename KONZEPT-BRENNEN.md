@@ -175,7 +175,7 @@ Nutzers). Für DVD-Video nützen sie nichts, als Datendisc sind sie derselbe Abl
 anderen Rezept – und sie sind das Medium, das gerade da ist. Die CD-Zeile unten ist gegen eine
 echte GP57ES40 geprüft: das Laufwerk hatte für einen leeren CD-R von sich aus genau diese Seite
 geladen (`05 32 41 C4 08`), `burn::recipe::mode_page_5` baut dieselben Bytes.
-Folge davon: **1x ist nicht konstant** – 150 kB/s auf CD, 1385 auf DVD. `mmc::one_x_kbps` und
+Folge davon: **1x ist nicht konstant** – 176,4 kB/s auf CD (Rohdaten, 75 × 2352 Byte; korrigiert nach dem ersten Probebrand, vorher stand hier fälschlich 150), 1385 auf DVD. `mmc::one_x_kbps` und
 `WriteSpeed::factor_for` rechnen deshalb medienabhängig, und `BlankInfo` reicht den Wert bis in
 die UI durch.
 
@@ -412,7 +412,7 @@ Ohne die kostet jeder Fehlversuch einen Rohling.
     (wie libburn).
   - 50 Host-Tests unter `burn::`, u. a. je Profil ein kompletter Brand in den Simulator mit
     Byte-Vergleich, und ein Laufwerk, das Test-Write verschluckt.
-- 7.4 **✅ umgesetzt 2026-09-23, Host-Tests grün, am Gerät noch nicht getestet.** Probebrand
+- 7.4 **✅ erledigt 2026-09-23, am Gerät getestet** (`logs/device-20260923`). Probebrand
   (Simulation) aus der App:
   - Schreibtempo wie libburns `mmc_set_speed`: DVD per SET STREAMING (Lese- und Schreibrate
     getrennt, End-LBA aus dem Geschwindigkeits-Deskriptor des Laufwerks), CD per SET CD SPEED,
@@ -427,6 +427,16 @@ Ohne die kostet jeder Fehlversuch einen Rohling.
     Abbrechen, danach die Brennbilanz. Stromprüfung nach 4.5 vor dem Start und nach 5 s
     Schreiben (Warnkasten, kein Verbot). Bildschirm bleibt an, solange die Karte sichtbar ist –
     Foreground-Service für den echten Brand folgt mit 7.5.
+  - **Ergebnis am Gerät (CD-R, GP57ES40, Hub mit Netzteil):** 50 MiB simuliert in 73 s, Test-Write
+    übernommen (Seite 05 zurückgelesen: `51 04 08`), 800 WRITEs ohne Fehler, konstant 1,50 MiB/s,
+    Laufwerkspuffer 99 %, Warteschlange voll, bis der Vorausleser fertig war. SYNC 0,5 s, CLOSE
+    TRACK 0,5 s, CLOSE SESSION 29,9 s (die Sense-Fortschrittsanzeige blieb dabei auf 0 % – das
+    Laufwerk setzt SKSV, zählt aber nicht hoch). Einmaliger Anlauf: ein WRITE bei LBA 224 dauerte
+    7,8 s, weil das Laufwerk erst den Puffer füllt, dann hochdreht und kalibriert.
+  - **Daraus korrigiert:** CD-1x ist 176,4 kB/s, nicht 150 – die angebotenen Tempi sind
+    10x/16x/24x (die App zeigte 11,8x/18,8x/28,2x); 1,50 MiB/s Nutzdaten sind genau 10x. Die
+    Mindest-Rate der Bilanz zählt den Anlauf (erste 2 MiB) nicht mehr mit, ein WRITE über 1 s
+    bekommt eine eigene Logzeile, der Stromprüfungs-Text nennt das Kriterium, das gegriffen hat.
 - 7.5 `image::FileImage` (ISO über SAF) + `BurnScreen` mit Fortschritt.
 - 7.6 Close-Kette + `burn/verify.rs` (Zurücklesen und vergleichen).
 
@@ -436,7 +446,7 @@ Ohne die kostet jeder Fehlversuch einen Rohling.
 |---|---|---|---|
 | 1 | DVD-RW-Rohling einlegen, Laufwerk-Screen | Rohlingskarte: Profil, „leer“, Kapazität, Geschwindigkeiten, BUFE ja/nein | `Rohling: DVD-RW (sequentiell), leer, 2295104 Sektoren`, `Schreibgeschwindigkeiten: 1x 2x 4x`, `Buffer Underrun Protection: unterstützt` |
 | 2 | Fertige DVD einlegen (keinen Rohling) | „Kein beschreibbares Medium“, Brennen-Knopf grau | `Rohling: DVD-ROM → nicht beschreibbar` |
-| 3a | **CD-R** einlegen, „Rohling prüfen“, „Probebrand“ 50 MiB, langsamstes Tempo (7.4) | Läuft durch, Karte: „Probebrand durchgelaufen – der Rohling ist weiterhin leer.“ Danach „Rohling prüfen“: weiterhin leer | `Schreibtempo gesetzt: 11.8x (1764 kB/s)`, `Seite 05 nachher: …`, `Test-Write aktiv`, jede Sekunde `LBA …/25600`, `CLOSE TRACK … ok`, `BRENNBILANZ: erfolgreich` |
+| 3a | **CD-R** einlegen, „Rohling prüfen“, „Probebrand“ 50 MiB, langsamstes Tempo (7.4) ✅ 2026-09-23 | Läuft durch, Karte: „Probebrand durchgelaufen – der Rohling ist weiterhin leer.“ Danach „Rohling prüfen“: weiterhin leer | `Schreibtempo gesetzt: 10.0x (1764 kB/s)`, `Seite 05 nachher: …`, `Test-Write aktiv`, jede Sekunde `LBA …/25600`, `CLOSE TRACK … ok`, `BRENNBILANZ: erfolgreich` |
 | 3 | ISO wählen, **Simulation** starten (DVD-R) | Läuft komplett durch, Rohling danach noch leer | `Test-Write aktiv (es wird nicht wirklich geschrieben)`, jede Sekunde `LBA …, MiB/s …, Puffer …`, am Ende `Brennbilanz` |
 | 4 | Simulation mit **1x** statt 2x | Rate ≈ 1,35 MiB/s, Puffer bleibt voll | `Schreibtempo gesetzt: 1x (1385 kB/s)` |
 | 5 | Echter Brand auf DVD-RW | Disc danach lesbar, Dateiliste stimmt | `CLOSE TRACK (Func 1) … ok nach … s`, `CLOSE SESSION (Func 2) … ok nach … s`, `Verifikation: 2295104 Sektoren, 0 Abweichungen` |

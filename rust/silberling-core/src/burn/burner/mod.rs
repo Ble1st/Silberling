@@ -22,6 +22,14 @@ use crate::scsi::{cdb, mmc};
 /// done. Counted in polls rather than seconds so it behaves the same at any poll interval.
 const CLUELESS_POLLS: u32 = 11;
 
+/// The drive fills its buffer first and only then spins up and calibrates – on the GP57ES40 with
+/// a CD-R one WRITE took 7.8 s at LBA 224. Intervals before this much data are ramp-up and do
+/// not count towards the minimum rate.
+const RAMP_UP_SECTORS: u32 = 1024;
+
+/// A single WRITE taking longer than this gets its own log line.
+const SLOW_WRITE_MS: u64 = 1000;
+
 /// Everything the user (or the test) chooses.
 #[derive(Debug, Clone)]
 pub struct BurnOptions {
@@ -141,6 +149,7 @@ pub struct BurnReport {
     /// Slowest full stats interval.
     pub min_kbps: Option<u32>,
     pub max_write_ms: u64,
+    pub max_write_lba: u32,
     pub buffer_min_percent: Option<u8>,
     pub queue_min: Option<usize>,
     pub format: Option<&'static str>,
@@ -198,6 +207,7 @@ impl<'a, D: BurnDevice> Burner<'a, D> {
             mean_kbps: 0,
             min_kbps: None,
             max_write_ms: 0,
+            max_write_lba: 0,
             buffer_min_percent: None,
             queue_min: None,
             format: None,
@@ -314,7 +324,7 @@ impl<'a, D: BurnDevice> Burner<'a, D> {
             return Ok(());
         };
         let one_x = mmc::one_x_kbps(self.profile.code());
-        let label = format!("{:.1}x ({kbps} kB/s)", kbps as f64 / one_x as f64);
+        let label = format!("{:.1}x ({kbps} kB/s)", kbps as f32 / one_x);
         match self.dev.set_write_speed(Some(kbps), self.opts.speed_end_lba, self.profile.is_cd()) {
             Ok(()) => info!("Schreibtempo gesetzt: {label}"),
             Err(e) if e.is_disconnected() => return Err(WriteError::Command { what: "Schreibtempo setzen", lba: None, error: e }),
@@ -576,7 +586,9 @@ impl<'a, D: BurnDevice> Burner<'a, D> {
     fn write_loop(&mut self, rx: &Receiver<Result<Vec<u8>, ImageError>>, queued: &AtomicUsize) -> Result<(), WriteError> {
         let total = self.report.layout.write_sectors;
         let start = self.report.start_lba;
-        let one_x = mmc::one_x_kbps(self.profile.code());
+        // The rate measured here is user data, so the multiplier needs the user-data 1x (153.6
+        // kB/s on CD), not the raw-frame 1x the drive's speed list uses.
+        let one_x = mmc::user_data_one_x_kbps(self.profile.code());
         let begun = Instant::now();
         let mut tick = Instant::now();
         let mut tick_sectors = 0u32;
@@ -594,7 +606,15 @@ impl<'a, D: BurnDevice> Burner<'a, D> {
             let lba = start + done;
             let t = Instant::now();
             self.dev.write(lba, &chunk).map_err(|error| WriteError::Command { what: "WRITE(10)", lba: Some(lba), error })?;
-            self.report.max_write_ms = self.report.max_write_ms.max(t.elapsed().as_millis() as u64);
+            let ms = t.elapsed().as_millis() as u64;
+            if ms > SLOW_WRITE_MS {
+                let why = if done < RAMP_UP_SECTORS { "Laufwerk läuft an / kalibriert die Laserleistung" } else { "Laufwerk hat angehalten" };
+                info!("WRITE bei LBA {lba} dauerte {:.1} s – {why}", ms as f64 / 1000.0);
+            }
+            if ms > self.report.max_write_ms {
+                self.report.max_write_ms = ms;
+                self.report.max_write_lba = lba;
+            }
             self.report.write_commands += 1;
             done += (chunk.len() / SECTOR) as u32;
             self.report.written_sectors = done;
@@ -603,15 +623,17 @@ impl<'a, D: BurnDevice> Burner<'a, D> {
                 let secs = tick.elapsed().as_secs_f64().max(1e-6);
                 let rate = ((done - tick_sectors) as f64 * SECTOR as f64 / 1000.0 / secs) as u32;
                 let mean = (done as f64 * SECTOR as f64 / 1000.0 / begun.elapsed().as_secs_f64().max(1e-6)) as u32;
-                // Only full intervals count for the minimum; the tail is always short.
-                if done < total {
+                // Only full intervals after the ramp-up count for the minimum; the tail is always
+                // short, and the start is the drive spinning up.
+                if done < total && tick_sectors >= RAMP_UP_SECTORS {
                     self.report.min_kbps = Some(self.report.min_kbps.map_or(rate, |m| m.min(rate)));
                 }
                 let buffer = self.buffer_percent();
                 if let Some(b) = buffer {
                     self.report.buffer_min_percent = Some(self.report.buffer_min_percent.map_or(b, |m| m.min(b)));
                 }
-                let q = queued.load(Ordering::Relaxed);
+                // The counter includes the chunk the reader holds while blocked in `send`.
+                let q = queued.load(Ordering::Relaxed).min(self.opts.queue_chunks);
                 if done < total {
                     self.report.queue_min = Some(self.report.queue_min.map_or(q, |m| m.min(q)));
                 }
@@ -621,7 +643,7 @@ impl<'a, D: BurnDevice> Burner<'a, D> {
                     total,
                     done as f64 * 100.0 / total as f64,
                     rate as f64 * 1000.0 / 1048576.0,
-                    rate as f64 / one_x as f64,
+                    rate as f64 / one_x,
                     mean as f64 * 1000.0 / 1048576.0,
                     buffer.map(|b| format!("{b} %")).unwrap_or_else(|| "?".into()),
                     self.opts.queue_chunks
@@ -686,12 +708,13 @@ impl<'a, D: BurnDevice> Burner<'a, D> {
             r.write_commands
         );
         info!(
-            "Dauer gesamt {:.1} s, Schreiben {:.1} s, Rate mittel {} kB/s, minimal {}, größte WRITE-Dauer {} ms",
+            "Dauer gesamt {:.1} s, Schreiben {:.1} s, Rate mittel {} kB/s, minimal {} (ohne Anlauf), größte WRITE-Dauer {} ms bei LBA {}",
             r.duration_ms as f64 / 1000.0,
             r.write_ms as f64 / 1000.0,
             r.mean_kbps,
             r.min_kbps.map(|m| format!("{m} kB/s")).unwrap_or_else(|| "–".into()),
-            r.max_write_ms
+            r.max_write_ms,
+            r.max_write_lba
         );
         info!(
             "Laufwerkspuffer-Tiefstand {}, Warteschlangen-Tiefstand {}",

@@ -86,7 +86,7 @@ mod tests {
             free_blocks: Some(359_844),
             damaged: false,
             speeds: [4233, 2822, 1764].map(|k| WriteSpeed { wrc: 0, end_lba: 359_843, read_kbps: 0, write_kbps: k }).to_vec(),
-            one_x_kbps: 150,
+            one_x_kbps: 176.4,
             write_page_len: Some(0x32),
             underrun_proof: true,
             can_simulate: true,

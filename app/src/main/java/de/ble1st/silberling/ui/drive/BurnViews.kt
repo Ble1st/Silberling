@@ -89,12 +89,15 @@ fun TestBurnButton(b: BlankInfo, enabled: Boolean) {
                 Text("Schreibtempo", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     speeds.forEach { k ->
-                        FilterChip(selected = speed == k, onClick = { speed = k }, label = { Text("%.1fx".format(k / b.oneXKbps.toDouble())) })
+                        FilterChip(selected = speed == k, onClick = { speed = k }, label = { Text("%.1fx".format(k / b.oneXKbps)) })
                     }
                     FilterChip(selected = speed == null, onClick = { speed = null }, label = { Text("Laufwerk wählt") })
                 }
                 speed?.let { k ->
-                    val seconds = size * 1048576L / (k * 1000)
+                    // The drive's kB/s count raw frames; on a CD only 2048 of every 2352 bytes are
+                    // our data (1x = 153.6 kB/s of user data against 176.4 raw).
+                    val userKbps = k / b.oneXKbps * (if (b.oneXKbps < 1000) 153.6 else b.oneXKbps)
+                    val seconds = (size * 1048576L / (userKbps * 1000)).toLong()
                     Text("Dauer beim Schreiben ≈ ${seconds / 60} min ${seconds % 60} s (+ Abschließen)", style = MaterialTheme.typography.bodySmall)
                 }
                 Text(

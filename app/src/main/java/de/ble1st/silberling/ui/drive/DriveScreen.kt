@@ -403,7 +403,7 @@ private fun BlankCard(b: BlankInfo) {
                 b.capacityMib?.let { add("Kapazität" to "$it MiB (${b.capacityBlocks} Sektoren)") }
                 b.nextWritable?.let { add("Schreibposition" to "Sektor $it") }
                 if (b.speeds.isNotEmpty()) {
-                    add("Geschwindigkeiten" to b.speeds.joinToString(", ") { it.label(b.oneXKbps) } + " (1x = ${b.oneXKbps} kB/s)")
+                    add("Geschwindigkeiten" to b.speeds.joinToString(", ") { it.label(b.oneXKbps) } + " (1x = ${"%.1f".format(b.oneXKbps).removeSuffix(",0").removeSuffix(".0")} kB/s)")
                 }
                 add("Underrun-Schutz" to if (b.underrunProof) "ja" else "nein")
                 add("Simulation möglich" to if (b.canSimulate) "ja" else "nein")
