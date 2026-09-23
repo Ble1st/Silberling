@@ -508,7 +508,17 @@ Ohne die kostet jeder Fehlversuch einen Rohling.
 - 8.4 VIDEO_TS-Sonderweg: Erkennen, korrekte Reihenfolge (VIDEO_TS.IFO zuerst), UDF 1.02 erzwingen.
 - 8.5 Optional ISO9660-Brücke.
 
-**Stand 2026-09-23: 8.1–8.4 umgesetzt, Host-Tests grün, am Gerät noch nicht getestet. 8.5 offen.**
+**Stand 2026-09-23: 8.1–8.4 umgesetzt. 8.5 offen.**
+
+**Am Gerät getestet** (15:27, `logs/device-20260923d`), Testkarte Zeile 1 (Ordner mit gemischten Dateien):
+- Brand: DCIM (4 Dateien, 6,7 MiB, 3680 Sektoren) echt auf CD-R, Tempo nach Wahl des Laufwerks.
+  - Anlauf 18,9 s, danach 1623 kB/s.
+  - Prüfen: 0 Abweichungen in 5,3 s.
+- Danach im Tab „Dateien“: Export per „Speichern unter“ und „Öffnen“ vollständig.
+- Am PC:
+  - `udfinfo`: UDF 1.02, closed, readonly, 4 Dateien.
+  - `7z x` plus `diff -r` gegen die Originale vom Handy: gleich.
+  - Das exportierte `valid (1).pdf` hat dieselbe md5 wie das Original.
 
 - **8.1 – `udf::build`** (neu; `udf::writer` bleibt der Testbild-Schreiber).
   - `plan(volume, entries, now)` baut das Layout. Nur die Metadaten liegen im Speicher, ein Sektor pro File Entry.

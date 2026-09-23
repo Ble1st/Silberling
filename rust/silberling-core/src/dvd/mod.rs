@@ -103,6 +103,10 @@ pub fn list(src: &mut dyn SectorSource) -> Result<DiscListing, String> {
     let source = src.describe();
     info!("=== DVD-Auflistung von {source} ===");
     let total_sectors = src.sector_count();
+    if total_sectors <= 16 {
+        info!("Nur {total_sectors} Sektor(en) – leere Disc, nichts aufzulisten");
+        return Err(crate::discfs::EMPTY_DISC.into());
+    }
     // Opening is where a disc that cannot be read at all shows it; don't grind through every
     // retry of every anchor candidate (see `source::budget`).
     let vol = {

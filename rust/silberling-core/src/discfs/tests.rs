@@ -141,3 +141,9 @@ fn a_disc_without_file_system_says_so() {
     let e = DiscFs::open(&mut dead).err().unwrap();
     assert!(e.contains("Keine lesbare Datendisc"), "{e}");
 }
+
+#[test]
+fn a_blank_says_it_is_empty() {
+    let mut blank = MemSource::new(vec![0u8; SECTOR]);
+    assert_eq!(DiscFs::open(&mut blank).err().unwrap(), EMPTY_DISC);
+}

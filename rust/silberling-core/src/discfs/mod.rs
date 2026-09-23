@@ -32,6 +32,9 @@ const UNREADABLE_LIMIT: u32 = 2;
 /// Read-ahead cache for directory walks (blocks of 32 sectors).
 const LIST_CACHE_BLOCKS: usize = 64;
 
+/// A blank (or an empty, still open disc).
+pub const EMPTY_DISC: &str = "Leere Disc – auf dem Rohling ist noch nichts gebrannt.";
+
 pub const CSS_REFUSED: &str = "ist CSS-geschützt – Export gesperrt. Silberling kopiert keine kopiergeschützten Filme; \
 abspielen geht über den Player.";
 
@@ -141,6 +144,11 @@ impl DiscFs {
         let started = Instant::now();
         let sectors = src.sector_count();
         info!("=== Datei-Explorer: öffne {} ({sectors} Sektoren) ===", src.describe());
+        if sectors <= 16 {
+            // A blank reports a capacity of 0–1 sectors; there is no file system to look for.
+            info!("Explorer: nur {sectors} Sektor(en) – leere Disc");
+            return Err(EMPTY_DISC.into());
+        }
         let mut budget = ErrorBudget::new(src, UNREADABLE_LIMIT);
         let mut cache = CachedSource::new(&mut budget, LIST_CACHE_BLOCKS);
         let (iso, nsr) = match recognise(&mut cache) {
