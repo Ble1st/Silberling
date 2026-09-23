@@ -7,6 +7,7 @@
 //! (`KONZEPT-BRENNEN.md` §1). Anyone adding such an impl is adding a copier; don't.
 
 pub mod file;
+pub mod folder;
 
 use std::fmt;
 

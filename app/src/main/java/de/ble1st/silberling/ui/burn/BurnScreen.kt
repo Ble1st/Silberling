@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Science
@@ -25,6 +26,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -36,7 +39,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,10 +49,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import kotlinx.coroutines.delay
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.ble1st.silberling.burn.BurnImage
+import de.ble1st.silberling.burn.FolderSource
+import de.ble1st.silberling.burn.PickedFolder
 import de.ble1st.silberling.burn.PickedImage
 import de.ble1st.silberling.log.SLog
 import de.ble1st.silberling.ui.drive.BlankCard
@@ -71,9 +79,15 @@ private const val TAG = "ui/burn"
 fun BurnScreen() {
     val drive by DriveManager.state.collectAsStateWithLifecycle()
     val picked by BurnImage.state.collectAsStateWithLifecycle()
+    val folder by FolderSource.state.collectAsStateWithLifecycle()
+    var folderMode by rememberSaveable { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         SLog.i(TAG, "Image-Auswahl: ${uri ?: "abgebrochen"}")
         uri?.let(BurnImage::pick)
+    }
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        SLog.i(TAG, "Ordner-Auswahl: ${uri ?: "abgebrochen"}")
+        uri?.let(FolderSource::pick)
     }
 
     Scaffold(
@@ -89,16 +103,33 @@ fun BurnScreen() {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                "Gebrannt wird eine Image-Datei (ISO), die du mitbringst – keine Kopie einer Disc.",
+                "Gebrannt wird, was du mitbringst – eine Image-Datei (ISO) oder ein Ordner. Keine Kopie einer Disc.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             val c = drive as? DriveState.Connected
             val burning = c?.busy == DriveManager.BURN_BUSY
-            ImageCard(picked, enabled = !burning) {
-                SLog.i(TAG, "Knopf: Image-Datei wählen")
-                // ISO MIME types vary by provider (application/x-iso9660-image, octet-stream, …).
-                pick.launch(arrayOf("*/*"))
+            androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = !folderMode, onClick = {
+                    SLog.i(TAG, "Quelle: Image-Datei")
+                    folderMode = false
+                }, enabled = !burning, label = { Text("Image-Datei") })
+                FilterChip(selected = folderMode, onClick = {
+                    SLog.i(TAG, "Quelle: Ordner")
+                    folderMode = true
+                }, enabled = !burning, label = { Text("Ordner") })
+            }
+            if (folderMode) {
+                FolderCard(folder, enabled = !burning) {
+                    SLog.i(TAG, "Knopf: Ordner wählen")
+                    pickFolder.launch(null)
+                }
+            } else {
+                ImageCard(picked, enabled = !burning) {
+                    SLog.i(TAG, "Knopf: Image-Datei wählen")
+                    // ISO MIME types vary by provider (application/x-iso9660-image, octet-stream, …).
+                    pick.launch(arrayOf("*/*"))
+                }
             }
             if (c == null) {
                 Text("Kein Laufwerk verbunden – Laufwerk über den Hub mit Netzteil anschließen.", style = MaterialTheme.typography.bodyMedium)
@@ -119,14 +150,83 @@ fun BurnScreen() {
             if (c.busy != null && !burning) Text("${c.busy} …", style = MaterialTheme.typography.bodySmall)
             c.blank?.let { BlankCard(it) }
             c.blankError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-            val probe = picked?.probe
             val blank = c.blank
-            if (probe != null && blank != null && c.burn == null) {
-                BurnOptions(picked!!, probe, blank, enabled = c.busy == null)
+            if (blank != null && c.burn == null) {
+                if (folderMode) {
+                    val f = folder
+                    val plan = f?.plan
+                    if (f != null && plan != null && !f.scanning) {
+                        BurnOptions(plan.asProbe(), blank, enabled = c.busy == null) { mib, speed, simulate, verify ->
+                            DriveManager.startFolderBurn(plan.volumeId, mib, speed, simulate, verify)
+                        }
+                    }
+                } else {
+                    val p = picked
+                    val probe = p?.probe
+                    if (p != null && probe != null) {
+                        BurnOptions(probe, blank, enabled = c.busy == null) { mib, speed, simulate, verify ->
+                            DriveManager.startImageBurn(p.uri, p.label, mib, speed, simulate, verify)
+                        }
+                    }
+                }
             }
             c.burn?.let { BurnCard(it, running = burning) }
         }
     }
+}
+
+@Composable
+private fun FolderCard(folder: PickedFolder?, enabled: Boolean, onPick: () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Ordner (wird als UDF-Disc gebrannt)", style = MaterialTheme.typography.titleSmall)
+            when {
+                folder == null -> Text(
+                    "Noch keiner gewählt. Ein Ordner mit VIDEO_TS darin (oder VIDEO_TS selbst) wird als DVD-Video gebrannt.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                else -> {
+                    Row("Ordner", folder.name)
+                    if (folder.scanning) {
+                        Text("Wird durchsucht … ${if (folder.found > 0) "${folder.found} Einträge" else ""}", style = MaterialTheme.typography.bodySmall)
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    folder.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    VolumeField(folder.volumeId, enabled && !folder.scanning)
+                    folder.plan?.let { p ->
+                        Row("Inhalt", "${p.files} Dateien, ${p.dirs - 1} Unterordner")
+                        Row("Größe", "%.1f MiB Daten, Disc %.1f MiB (%d Sektoren)".format(p.dataBytes / 1048576.0, p.mib, p.sectors))
+                        p.videoTsFiles?.let { n -> Row("DVD-Video", "VIDEO_TS mit $n Dateien, ${p.titleSets} Titelsätze – in Player-Reihenfolge") }
+                        p.warnings.forEach { Warning(it) }
+                    }
+                }
+            }
+            OutlinedButton(onClick = onPick, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.Folder, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(if (folder == null) "Ordner wählen …" else "Anderen Ordner wählen …")
+            }
+        }
+    }
+}
+
+/** The disc name; applied after a short pause in typing (the layout is planned again). */
+@Composable
+private fun VolumeField(current: String, enabled: Boolean) {
+    var text by remember(current) { mutableStateOf(current) }
+    LaunchedEffect(text) {
+        if (text == current) return@LaunchedEffect
+        delay(700)
+        FolderSource.setVolume(text)
+    }
+    OutlinedTextField(
+        value = text,
+        onValueChange = { text = it.take(30) },
+        enabled = enabled,
+        singleLine = true,
+        label = { Text("Name der Disc") },
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 @Composable
@@ -182,7 +282,7 @@ private fun Warning(text: String) {
 
 /** Speed, simulation, fit, and the button – with a confirmation before a real burn. */
 @Composable
-private fun BurnOptions(picked: PickedImage, probe: ImageProbe, b: BlankInfo, enabled: Boolean) {
+private fun BurnOptions(probe: ImageProbe, b: BlankInfo, enabled: Boolean, onStart: (mib: Int, speed: Long?, simulate: Boolean, verify: Boolean) -> Unit) {
     val context = LocalContext.current
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         SLog.i(TAG, "Benachrichtigungs-Berechtigung: ${if (granted) "erteilt" else "verweigert"}")
@@ -191,6 +291,7 @@ private fun BurnOptions(picked: PickedImage, probe: ImageProbe, b: BlankInfo, en
     // The first burn of a file should be a simulation – default on wherever the medium can do it.
     var simulate by remember(b, probe) { mutableStateOf(b.canSimulate) }
     var confirm by remember { mutableStateOf(false) }
+    var verify by remember { mutableStateOf(true) }
     val mib = probe.mib.toLong().coerceAtLeast(1)
     val free = b.freeOrCapacityBlocks
     val fits = free == null || probe.sectors <= free
@@ -202,7 +303,7 @@ private fun BurnOptions(picked: PickedImage, probe: ImageProbe, b: BlankInfo, en
             SLog.i(TAG, "Frage Benachrichtigungs-Berechtigung an (Fortschritt im Hintergrund)")
             notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        DriveManager.startImageBurn(picked.uri, picked.label, mib.toInt(), speed, simulate)
+        onStart(mib.toInt(), speed, simulate, verify)
     }
 
     Card(Modifier.fillMaxWidth()) {
@@ -248,6 +349,23 @@ private fun BurnOptions(picked: PickedImage, probe: ImageProbe, b: BlankInfo, en
                     enabled = b.canSimulate && !mustSimulate,
                 )
             }
+            if (!simulate) {
+                androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Danach prüfen", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            if (verify) "Die Disc wird zurückgelesen und mit der Datei verglichen (dauert etwa so lange wie das Brennen)."
+                            else "Aus: ob die Disc lesbar ist, zeigt sich erst beim Benutzen.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = verify, onCheckedChange = {
+                        SLog.i(TAG, "Schalter Prüfen: $it")
+                        verify = it
+                    })
+                }
+            }
             if (!simulate && b.erasable && b.discStatus != null && b.discStatus != "leer") {
                 Warning("Der Rohling ist nicht leer (${b.discStatus}) – sein Inhalt wird überschrieben.")
             }
@@ -292,7 +410,7 @@ private fun BurnOptions(picked: PickedImage, probe: ImageProbe, b: BlankInfo, en
             title = { Text("Wirklich brennen?") },
             text = {
                 Text(
-                    "„${picked.label}“ ($mib MiB) wird auf die ${b.profileName} gebrannt, " +
+                    "„${probe.label}“ ($mib MiB) wird auf die ${b.profileName} gebrannt, " +
                         "Tempo ${speed?.let { "%.1fx".format(it / b.oneXKbps) } ?: "nach Wahl des Laufwerks"}. " +
                         (if (b.erasable) "Der bisherige Inhalt geht verloren. " else "Der Rohling ist danach abgeschlossen und nicht mehr beschreibbar. ") +
                         "Ein Abbruch oder Stromausfall mittendrin macht ihn unbrauchbar.",
@@ -300,7 +418,7 @@ private fun BurnOptions(picked: PickedImage, probe: ImageProbe, b: BlankInfo, en
             },
             confirmButton = {
                 TextButton(onClick = {
-                    SLog.w(TAG, "Echter Brand bestätigt: „${picked.label}“, ${b.profileName}, Tempo ${speed ?: "Laufwerkswahl"}")
+                    SLog.w(TAG, "Echter Brand bestätigt: „${probe.label}“, ${b.profileName}, Tempo ${speed ?: "Laufwerkswahl"}")
                     confirm = false
                     start()
                 }) { Text("Brennen") }

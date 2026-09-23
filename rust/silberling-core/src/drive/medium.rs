@@ -8,17 +8,21 @@
 //! Everything is best-effort: a drive that refuses one of these commands still gets a verdict,
 //! with the gap named in [`BlankInfo::hints`] rather than an aborted inspection.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use log::{debug, info, warn};
 use serde::Serialize;
 
-use super::{CmdError, Drive, T_NORMAL};
+use super::{CmdError, Drive, Readiness, T_NORMAL};
 use crate::burn::recipe::{Profile, WriteType, nwa_track};
 use crate::hex;
 use crate::scsi::cdb;
 use crate::scsi::mmc;
 use crate::usb::UsbIo;
+
+/// How long "Rohling prüfen" waits for a drive that is still reading the disc in.
+const SETTLE_LIMIT: Duration = Duration::from_secs(30);
+const SETTLE_POLL: Duration = Duration::from_millis(500);
 
 /// What we found out about the medium. Serialised to the Kotlin side as-is, and logged in full.
 #[derive(Debug, Clone, Serialize)]
@@ -78,15 +82,36 @@ impl<I: UsbIo> Drive<I> {
         let mut hints: Vec<String> = Vec::new();
 
         // --- profile and write features -----------------------------------------------------
-        let cfg = match self.exec_in(&cdb::get_configuration(0, 0, 512), 512, T_NORMAL, true) {
-            Ok(d) => mmc::parse_configuration(&d),
-            Err(e) if e.is_disconnected() => return Err(e),
-            Err(e) => {
-                warn!("GET CONFIGURATION fehlgeschlagen: {e}");
-                hints.push("Das Laufwerk beantwortet GET CONFIGURATION nicht – Profil unbekannt.".into());
-                None
+        // Right after the disc went in, the drive answers "no profile" while it is still reading
+        // it (seen on the device: "kein Medium" 5 s after a reconnect, "CD-R" 10 s later). Wait
+        // for it instead of judging a disc the drive has not looked at yet.
+        let waited = Instant::now();
+        let cfg = loop {
+            let cfg = match self.exec_in(&cdb::get_configuration(0, 0, 512), 512, T_NORMAL, true) {
+                Ok(d) => mmc::parse_configuration(&d),
+                Err(e) if e.is_disconnected() => return Err(e),
+                Err(e) => {
+                    warn!("GET CONFIGURATION fehlgeschlagen: {e}");
+                    hints.push("Das Laufwerk beantwortet GET CONFIGURATION nicht – Profil unbekannt.".into());
+                    None
+                }
+            };
+            // Only "answered, but no profile" means "still reading"; a failed GET CONFIGURATION is final.
+            if !cfg.as_ref().is_some_and(|c| c.current_profile == 0) || waited.elapsed() >= SETTLE_LIMIT {
+                break cfg;
+            }
+            match self.test_unit_ready(true) {
+                Readiness::BecomingReady(s) => {
+                    info!("Kein Profil, Laufwerk liest die Disc noch ein ({}) – warte ({:.1} s)", s.describe(), waited.elapsed().as_secs_f64());
+                    std::thread::sleep(SETTLE_POLL);
+                }
+                Readiness::Failed(e) if e.is_disconnected() => return Err(e),
+                _ => break cfg,
             }
         };
+        if waited.elapsed() >= SETTLE_POLL {
+            info!("Disc eingelesen nach {:.1} s", waited.elapsed().as_secs_f64());
+        }
         let profile = cfg.as_ref().map(|c| c.current_profile);
         let profile_name = profile.map(|p| mmc::profile_name(p).to_string()).unwrap_or_else(|| "unbekannt".into());
         let support = cfg.as_ref().and_then(|c| c.write_support);
@@ -545,5 +570,36 @@ mod tests {
         assert!(plus, "DVD+R does not use mode page 05");
         let (minus, text) = verdict_for(Some(Profile::DvdMinusR), &blank, false, Some(0), None, "DVD-R");
         assert!(!minus && text.contains("Write-Parameters-Seite"), "{text}");
+    }
+
+    #[test]
+    fn waits_while_the_drive_is_still_reading_the_disc_in() {
+        let mut none = vec![0u8; 8];
+        none[0..4].copy_from_slice(&4u32.to_be_bytes()); // current profile 0: nothing (yet)
+        let mut sense = vec![0u8; 18];
+        sense[0] = 0x70;
+        sense[2] = 0x02;
+        sense[7] = 10;
+        sense[12] = 0x04;
+        sense[13] = 0x01; // becoming ready
+        let mut steps = vec![Step::Control(Ok(vec![0]))];
+        steps.extend(ok(1, none));
+        steps.extend([Step::Out(Ok(31)), Step::In(Ok(csw(2, 0, 1)))]);
+        steps.extend(ok(3, sense));
+        let speeds = performance(&[1385, 5540]);
+        for (tag, data) in [
+            (4, config_dvd_minus_r()),
+            (5, disc_info(0, false)),
+            (6, track_info(0, 2_298_496, true, false)),
+            (7, format_capacities(2_298_496, 2)),
+            (8, speeds[..8].to_vec()),
+            (9, speeds),
+            (10, mode_page_5(0x32)),
+        ] {
+            steps.extend(ok(tag, data));
+        }
+        let info = Drive::open(FakeUsb::new(steps), EP, "Test").inspect_medium().unwrap();
+        assert_eq!(info.writable, Some(Profile::DvdMinusR), "{}", info.verdict);
+        assert!(info.burnable);
     }
 }

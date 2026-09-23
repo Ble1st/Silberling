@@ -70,6 +70,18 @@ object NativeBridge {
      */
     @JvmStatic external fun nativeBurnImage(handle: Long, fd: Int, label: String, request: String): String?
 
+    /**
+     * Phase 8: the UDF layout a folder would get (LayoutSummary JSON), no drive needed.
+     * [entries] is a JSON list of `{path, is_dir, size, mtime_ms}`.
+     */
+    @JvmStatic external fun nativeFolderPlan(entries: String, volumeId: String): String?
+
+    /**
+     * Phase 8: burns a folder as UDF 1.02; blocks for the whole burn. Rust opens the files through
+     * `FolderSource.openFd(index)`. [request] and the answer as for [nativeBurnImage].
+     */
+    @JvmStatic external fun nativeBurnFolder(handle: Long, entries: String, volumeId: String, request: String): String?
+
     /** Latest progress of the running burn (JSON) or null. Safe from any thread, no drive lock. */
     @JvmStatic external fun nativeBurnProgress(): String?
 
@@ -121,6 +133,25 @@ object NativeBridge {
     @JvmStatic external fun nativeStreamTrim(keepMib: Int, why: String)
 
     @JvmStatic external fun nativeStreamClose(handle: Long)
+
+    // --- File explorer (see jni_fs.rs): data discs/images, raw reads only (no CSS). ---
+
+    /** Opens (afresh) the file system of a drive or ISO handle → FsInfo JSON. */
+    @JvmStatic external fun nativeFsOpen(handle: Long): String?
+
+    /** Lists [path] ("" = root) → {info, path, entries}. Reopens if the source/medium changed. */
+    @JvmStatic external fun nativeFsList(handle: Long, path: String): String?
+
+    /** Copies the file at [path] into [fd] (owned by Rust from here on) → ExportReport. Blocks. */
+    @JvmStatic external fun nativeFsExport(handle: Long, path: String, fd: Int): String?
+
+    /** Progress of the running export (JSON envelope) or null. No lock, any thread. */
+    @JvmStatic external fun nativeFsProgress(): String?
+
+    @JvmStatic external fun nativeFsCancel()
+
+    /** Forgets the cached file system (medium changed / source closed). */
+    @JvmStatic external fun nativeFsClose()
 
     @JvmStatic external fun nativeTestPanic()
 

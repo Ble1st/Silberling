@@ -7,6 +7,7 @@ use std::time::Instant;
 use log::{debug, info, warn};
 use serde::Serialize;
 
+use crate::source::budget::ErrorBudget;
 use crate::source::cache::CachedSource;
 use crate::source::{ReadError, SECTOR, SectorSource, is_scrambled_sector};
 use crate::udf::{DirEntry, UdfVolume};
@@ -91,13 +92,32 @@ fn order_key(f: &VideoTsFile) -> (u8, u8) {
     (f.title_set.unwrap_or(255), rank)
 }
 
+/// Medium errors in a row, before anything was readable, after which the listing gives up.
+const UNREADABLE_LIMIT: u32 = 2;
+const UNREADABLE: &str = "Disc nicht lesbar: schon die ersten Verwaltungssektoren liefern nur Lesefehler. \
+Falls das ein Rohling ist, auf dem gerade simuliert wurde: das Laufwerk zeigt dann eine Scheinspur – \
+Laufwerk kurz vom Strom trennen, danach ist der Rohling wieder leer.";
+
 pub fn list(src: &mut dyn SectorSource) -> Result<DiscListing, String> {
     let started = Instant::now();
     let source = src.describe();
     info!("=== DVD-Auflistung von {source} ===");
     let total_sectors = src.sector_count();
+    // Opening is where a disc that cannot be read at all shows it; don't grind through every
+    // retry of every anchor candidate (see `source::budget`).
+    let vol = {
+        let mut budget = ErrorBudget::new(src, UNREADABLE_LIMIT);
+        let opened = UdfVolume::open(&mut CachedSource::new(&mut budget, 64));
+        match opened {
+            Ok(v) => v,
+            Err(e) if budget.exhausted() => {
+                warn!("Auflistung aufgegeben: {e}");
+                return Err(UNREADABLE.into());
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    };
     let mut cache = CachedSource::new(src, 64);
-    let vol = UdfVolume::open(&mut cache).map_err(|e| e.to_string())?;
     let root = vol.read_dir(&mut cache, &vol.root()).map_err(|e| e.to_string())?;
     let root_names: Vec<String> = root.iter().map(|e| format!("{}{}", e.name, if e.is_dir { "/" } else { "" })).collect();
     info!("Wurzelverzeichnis: {}", root_names.join(", "));

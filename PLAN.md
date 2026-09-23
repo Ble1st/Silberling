@@ -180,7 +180,7 @@ Ursprüngliche Schritte:
 - **Test:** eigene gekaufte DVD mit Menü und Film. Im Log muss der Schlüsselaustausch Schritt für Schritt stehen.
 - Hinweis: Nur für eigene Discs gedacht. Die rechtliche Einordnung (Umgehung nach §95a UrhG) liegt bei dir.
 
-### Phase 5 – Disc-Analyse mit libdvdread — 🔧 umgesetzt 2026-09-22 (Host-Tests grün), am Gerät noch nicht getestet
+### Phase 5 – Disc-Analyse mit libdvdread — ✅ umgesetzt 2026-09-22, am Gerät getestet 2026-09-22 (`logs/device-20260922b/`, Analyse zweimal vollständig)
 - libdvdread 7.1.1 (0f30df5) liegt in `rust/third_party/libdvdread`.
   - Build mit `cc` in `build.rs`, mit `-fvisibility=hidden`: kein Symbolkonflikt mit dem libdvdread in libVLC.
   - Ohne libdvdcss: `DVDREAD_NOKEYS`-Weg, weil unser Stream schon entschlüsselt liefert.
@@ -246,6 +246,23 @@ Gerät ab. Genau diese fünf Punkte:
 | 6 | Film starten, **App in den Hintergrund**, andere Apps öffnen bis Android Speicher braucht | Wiedergabe läuft weiter | `onTrimMemory(level=…)` bzw. `System meldet Speichernot`, dann `Blockcache verkleinert (…): Grenze 256 → … Blöcke` – und **keine** neuen Aussetzer in der Wiedergabezeile |
 | 7 | Film schauen, **App verlassen**, Wiedergabe beenden, Disc neu einlegen | „Fortsetzen?“ mit der Stelle von vorhin | `Fortsetzen-Punkt (App im Hintergrund): Titel …` |
 | 8 | Wiedergabe beenden, **Benachrichtigung prüfen** | Benachrichtigung und Wakelock verschwinden | `Wakelock freigegeben`; falls der Dienst doch hängen bleibt: `Wachhund: Dienst läuft, aber Wiedergabe ist IDLE` |
+
+### Phase 7/8 – Brennen — siehe `KONZEPT-BRENNEN.md`
+Phase 7 (ISO brennen, Prüfen) ist am Gerät getestet, erster echter Brand am 2026-09-23. Phase 8
+(Ordner als UDF 1.02 brennen) ist umgesetzt am 2026-09-23, nur mit Host-Tests und PC-Gegenprobe (`udfinfo`, `7z`).
+
+### Datei-Explorer (Tab „Dateien“) — 🔧 umgesetzt 2026-09-23, Host-Tests grün, am Gerät noch nicht getestet
+- Durchsucht Daten-CDs und -DVDs im Laufwerk oder eine geöffnete ISO-Datei.
+- Rust:
+  - `iso9660/`: ISO 9660 und Joliet; `iso9660::writer` für Testbilder.
+  - `discfs/`: Sicht über UDF und ISO 9660. Mit NSR gewinnt UDF, sonst ISO 9660.
+  - `jni_fs.rs`.
+- Export einzelner Dateien:
+  - „Speichern unter …“ über SAF, „Öffnen“ über eine Cache-Kopie und FileProvider.
+  - Kratzer werden zu Nullen und im Bericht genannt.
+- Gelesen wird **roh**, nie über die CSS-Entschlüsselung. Eine CSS-geschützte Datei (vom Laufwerk
+  verweigert oder mit gesetzten Scrambling-Bits) bricht den Export mit Klartext ab.
+- PC-Gegenprobe: `cargo run --example explore -- disc.iso [PFAD ziel]`.
 
 ### Später (nicht im aktuellen Fokus)
 - **Brennen (Phasen 7–9):** ausführliches Konzept in **`KONZEPT-BRENNEN.md`** (2026-09-22). Kurz: WRITE(10), SYNCHRONIZE CACHE, CLOSE TRACK/SESSION in Rust, ein Rezept je Medienprofil, Image wird gestreamt statt zwischengespeichert (eigener `udf::writer` statt libisofs), Simulationsbrennen als Testweg. Referenz ist **libburn** – das fehlt in `referenz/` noch, `libisoburn/` enthält nur die Glue-Schicht ohne MMC-Opcodes. VIDEO_TS-Authoring nach dem Muster von `dvdauthor`, aber ohne Encoder (kein MPEG-2/AC-3 auf Android).

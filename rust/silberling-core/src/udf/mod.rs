@@ -9,6 +9,7 @@
 //! Extents are returned as absolute LBAs, which is what DVD-Video needs (VOBs are addressed
 //! by sector, and CSS title keys are looked up by sector range).
 
+pub mod build;
 pub mod descriptors;
 /// Test-image writer (host tests and `examples/make_test_image.rs`).
 pub mod writer;

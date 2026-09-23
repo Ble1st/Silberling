@@ -33,6 +33,7 @@ pub mod error;
 pub mod plan;
 pub mod recipe;
 pub mod sim;
+pub mod verify;
 
 pub use burner::{BurnFailure, BurnOptions, BurnPhase, BurnProgress, BurnReport, Burner};
 pub use error::WriteError;

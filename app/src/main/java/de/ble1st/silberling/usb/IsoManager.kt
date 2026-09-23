@@ -167,6 +167,12 @@ object IsoManager {
         return withContext(nativeDispatcher) { parseEnvelope(NativeBridge.nativeStreamOpenIso(handle)) { StreamInfo.from(it as JSONObject) } }
     }
 
+    /** File explorer access to the open ISO; [block] gets the handle, on [nativeDispatcher]. */
+    suspend fun <T> explorerCall(block: (Long) -> NativeResult<T>): NativeResult<T> {
+        val handle = _state.value?.handle ?: return NativeResult.Err("Keine ISO-Datei offen", false)
+        return withContext(nativeDispatcher) { block(handle) }
+    }
+
     fun close(reason: String = "UI: schließen") {
         val current = _state.value ?: return
         _state.value = null

@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="share" path="share/" />
+    <!-- Files the explorer copied off a disc to hand to a viewer app. -->
+    <cache-path name="explorer" path="explorer/" />
 </paths>

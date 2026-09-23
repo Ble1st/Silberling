@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material3.Icon
@@ -29,12 +30,14 @@ import de.ble1st.silberling.player.PlayerUi
 import de.ble1st.silberling.log.SLog
 import de.ble1st.silberling.ui.burn.BurnScreen
 import de.ble1st.silberling.ui.drive.DriveScreen
+import de.ble1st.silberling.ui.files.FilesScreen
 import de.ble1st.silberling.ui.logs.LogsScreen
 import de.ble1st.silberling.ui.player.PlayerScreen
 
 private enum class Destination(val route: String, val label: String, val icon: ImageVector) {
     DRIVE("drive", "Laufwerk", Icons.Filled.Album),
     PLAYER("player", "Player", Icons.Filled.PlayCircle),
+    FILES("files", "Dateien", Icons.Filled.FolderOpen),
     BURN("burn", "Brennen", Icons.Filled.LocalFireDepartment),
     LOGS("logs", "Logs", Icons.AutoMirrored.Filled.Article),
 }
@@ -92,6 +95,7 @@ fun AppScaffold() {
         NavHost(navController, startDestination = Destination.DRIVE.route, modifier = Modifier.padding(padding)) {
             composable(Destination.DRIVE.route) { DriveScreen() }
             composable(Destination.PLAYER.route) { PlayerScreen() }
+            composable(Destination.FILES.route) { FilesScreen() }
             composable(Destination.BURN.route) { BurnScreen() }
             composable(Destination.LOGS.route) { LogsScreen() }
         }

@@ -145,7 +145,7 @@ pub struct ActionReport {
     pub disconnected: bool,
 }
 
-enum Readiness {
+pub(crate) enum Readiness {
     Ready,
     NoMedium(Sense),
     BecomingReady(Sense),
@@ -210,6 +210,42 @@ impl<I: UsbIo> Drive<I> {
 
     pub fn set_css_keys(&mut self, keys: std::sync::Arc<crate::css::CssKeys>) {
         self.css_keys = Some(keys);
+    }
+
+    /// The disc changed under us without the tray moving – after a burn. The cached capacity (the
+    /// blank had none, or the phantom of a simulation) and CSS keys are about the old state.
+    pub fn forget_medium(&mut self, why: &str) {
+        info!("Medium-Zustand verworfen ({why}): Kapazität {:?}, CSS-Schlüssel {}", self.capacity, if self.css_keys.is_some() { "ja" } else { "nein" });
+        self.capacity = None;
+        self.css_keys = None;
+    }
+
+    /// TEST UNIT READY until the drive reports ready, for at most `limit`. UNIT ATTENTION and
+    /// "becoming ready"/"long write in progress" are waited out; no medium or a disconnect end it.
+    pub fn wait_ready(&mut self, limit: Duration) -> Result<(), CmdError> {
+        let started = Instant::now();
+        let mut polls = 0u32;
+        loop {
+            polls += 1;
+            let waiting = match self.test_unit_ready(true) {
+                Readiness::Ready => {
+                    info!("Laufwerk bereit nach {:.1} s ({polls} Abfragen)", started.elapsed().as_secs_f64());
+                    return Ok(());
+                }
+                Readiness::NoMedium(s) => return Err(CmdError::Check(Some(s))),
+                Readiness::Failed(e) if e.is_disconnected() => return Err(e),
+                Readiness::BecomingReady(s) | Readiness::NotReady(s) => CmdError::Check(Some(s)),
+                Readiness::Failed(e) => e,
+            };
+            if started.elapsed() >= limit {
+                warn!("Laufwerk nach {:.0} s nicht bereit: {waiting}", started.elapsed().as_secs_f64());
+                return Err(waiting);
+            }
+            if polls == 1 || polls.is_multiple_of(10) {
+                info!("Warte auf das Laufwerk: {waiting} ({:.1} s)", started.elapsed().as_secs_f64());
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
     }
 
     pub fn label(&self) -> &str {

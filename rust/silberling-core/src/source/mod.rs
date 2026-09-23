@@ -2,6 +2,7 @@
 //! CSS) reads 2048-byte logical sectors through [SectorSource] and does not know whether they
 //! come from the USB drive or from an ISO file.
 
+pub mod budget;
 pub mod cache;
 pub mod css;
 pub mod iso;

@@ -2,6 +2,8 @@ package de.ble1st.silberling
 
 import android.app.Application
 import de.ble1st.silberling.burn.BurnImage
+import de.ble1st.silberling.burn.FolderSource
+import de.ble1st.silberling.files.FileExplorer
 import de.ble1st.silberling.log.LifecycleLogger
 import de.ble1st.silberling.log.LogSystem
 import de.ble1st.silberling.log.MemoryReport
@@ -19,6 +21,8 @@ class SilberlingApp : Application() {
         DriveManager.init(this)
         IsoManager.init(this)
         BurnImage.init(this)
+        FileExplorer.init(this)
+        FolderSource.init(this)
         PlaybackManager.init(this)
         MemoryReport.log(this, "Start")
         SLog.i(TAG, "Application.onCreate abgeschlossen")

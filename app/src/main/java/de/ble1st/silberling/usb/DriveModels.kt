@@ -358,6 +358,8 @@ data class BurnProgress(
     /** Progress of a closing/formatting step as the drive reports it. */
     val phasePercent: Double?,
 ) {
+    /** Writing and verifying both count sectors; the other phases only have the drive's percent. */
+    val countsSectors: Boolean get() = phase == "Write" || phase == "Verify"
     val fraction: Float get() = if (totalSectors > 0) (doneSectors.toFloat() / totalSectors).coerceIn(0f, 1f) else 0f
     val doneMib: Long get() = doneSectors * 2048 / (1024 * 1024)
     val totalMib: Long get() = totalSectors * 2048 / (1024 * 1024)
@@ -388,11 +390,16 @@ data class BurnReport(
     val durationMs: Long,
     val writeMs: Long,
     val meanKbps: Long,
+    /** Mean after the drive's spin-up/calibration; null for images shorter than that. */
+    val steadyKbps: Long?,
+    val rampUpMs: Long?,
     val minKbps: Long?,
     val bufferMinPercent: Int?,
     val errorCode: String?,
     val error: String?,
     val steps: List<Pair<String, Long>>,
+    /** Read-back comparison after a real burn (7.6), null when none ran. */
+    val verify: VerifyResult?,
 ) {
     companion object {
         fun from(o: JSONObject): BurnReport {
@@ -410,6 +417,8 @@ data class BurnReport(
                 durationMs = r.optLong("duration_ms"),
                 writeMs = r.optLong("write_ms"),
                 meanKbps = r.optLong("mean_kbps"),
+                steadyKbps = r.optLongOrNull("steady_kbps"),
+                rampUpMs = r.optLongOrNull("ramp_up_ms"),
                 minKbps = r.optLongOrNull("min_kbps"),
                 bufferMinPercent = if (r.isNull("buffer_min_percent")) null else r.optInt("buffer_min_percent"),
                 errorCode = r.optStringOrNull("error_code"),
@@ -418,6 +427,7 @@ data class BurnReport(
                     val s = steps.getJSONObject(it)
                     s.optString("what") to s.optLong("ms")
                 },
+                verify = r.optJSONObject("verify")?.let(VerifyResult::from),
             )
         }
     }
@@ -429,6 +439,31 @@ data class BurnReport(
  * works. A phone discharging under load means the drive most likely runs off the battery.
  */
 data class PowerCheck(val external: Boolean, val line: String)
+
+/** Rust's `burn::verify::VerifyReport`. */
+data class VerifyResult(
+    val passed: Boolean,
+    val text: String,
+    val sectors: Long,
+    val compared: Long,
+    val mismatched: Long,
+    val unreadable: Long,
+    val ms: Long,
+    val meanKbps: Long,
+) {
+    companion object {
+        fun from(o: JSONObject) = VerifyResult(
+            passed = o.optBoolean("passed"),
+            text = o.optString("text"),
+            sectors = o.optLong("sectors"),
+            compared = o.optLong("compared"),
+            mismatched = o.optLong("mismatched"),
+            unreadable = o.optLong("unreadable"),
+            ms = o.optLong("ms"),
+            meanKbps = o.optLong("mean_kbps"),
+        )
+    }
+}
 
 /** A burn (test pattern or ISO file, simulated or real): what was asked for, how far it got, how it ended. */
 data class BurnRun(

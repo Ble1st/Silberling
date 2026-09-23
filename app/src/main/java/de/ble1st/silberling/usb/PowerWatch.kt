@@ -127,6 +127,14 @@ object PowerWatch {
             lastVerdict = null
             return null
         }
+        if (!onBattery && last.plugged != "?") {
+            // The phone was being charged: the hub hangs on its power supply, which feeds the
+            // drive too. On 2026-09-23 exactly this was flagged as a brownout, while the readings
+            // were flat and the drive had been pulled by hand (logs/device-20260923b).
+            SLog.i(TAG, "Kein Stromverdacht: das Telefon wurde über ${last.plugged} geladen, der Hub hing also am Netzteil – eher abgezogen oder vom Laufwerk selbst zurückgesetzt")
+            lastVerdict = null
+            return null
+        }
         suspectedBrownouts++
         val hint = buildString {
             append("Das Laufwerk verschwand während „$loadAtEnd“ vom USB-Bus. ")

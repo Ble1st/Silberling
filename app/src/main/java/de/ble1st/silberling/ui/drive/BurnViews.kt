@@ -136,7 +136,7 @@ fun BurnCard(run: BurnRun, running: Boolean) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(run.title, style = MaterialTheme.typography.titleSmall)
-            if (running && !run.simulate) {
+            if (running && !run.simulate && run.progress?.phase != "Verify") {
                 Text(
                     "Echter Brand: Laufwerk nicht bewegen, Kabel nicht anfassen. Ein Abbruch macht einen einmal beschreibbaren Rohling unbrauchbar.",
                     color = MaterialTheme.colorScheme.error,
@@ -165,7 +165,8 @@ fun BurnCard(run: BurnRun, running: Boolean) {
                     Text("Rohling wird geprüft, Schreibparameter werden gesetzt …", style = MaterialTheme.typography.bodySmall)
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
-                p.phase == "Write" -> {
+                p.countsSectors -> {
+                    if (p.phase == "Verify") Text("Disc wird zurückgelesen und mit dem Image verglichen", style = MaterialTheme.typography.bodySmall)
                     LinearProgressIndicator(progress = { p.fraction }, modifier = Modifier.fillMaxWidth())
                     Text(
                         "${p.doneMib} / ${p.totalMib} MiB (%.0f %%), %.2f MiB/s".format(p.fraction * 100, p.rateKbps * 1000 / 1048576.0) +
@@ -201,7 +202,7 @@ private fun ReportView(r: de.ble1st.silberling.usb.BurnReport, simulate: Boolean
         Text(
             when {
                 ok && simulate -> "Simulation durchgelaufen – der Rohling ist weiterhin leer."
-                ok -> "Gebrannt und abgeschlossen. (Prüfen der Disc folgt in Schritt 7.6.)"
+                ok -> "Gebrannt und abgeschlossen."
                 else -> r.error ?: "Brand fehlgeschlagen"
             },
             color = color,
@@ -213,10 +214,34 @@ private fun ReportView(r: de.ble1st.silberling.usb.BurnReport, simulate: Boolean
         add("Quelle" to r.image)
         add("Sektoren" to "${r.writtenSectors} von ${r.writeSectors}")
         add("Dauer" to "%.1f s, davon Schreiben %.1f s".format(r.durationMs / 1000.0, r.writeMs / 1000.0))
-        add("Rate" to "Mittel %.2f MiB/s".format(r.meanKbps * 1000 / 1048576.0) + (r.minKbps?.let { ", Minimum %.2f MiB/s".format(it * 1000 / 1048576.0) } ?: ""))
+        val mibs = { kbps: Long -> "%.2f MiB/s".format(kbps * 1000 / 1048576.0) }
+        add(
+            "Rate" to (r.steadyKbps?.let { "${mibs(it)} nach dem Anlauf, " } ?: "") + "Mittel ${mibs(r.meanKbps)}" +
+                (r.minKbps?.let { ", Minimum ${mibs(it)}" } ?: ""),
+        )
+        r.rampUpMs?.let { add("Anlauf" to "%.1f s (Laufwerk dreht hoch, kalibriert den Laser)".format(it / 1000.0)) }
         add("Tempo-Vorgabe" to (r.writeKbps?.let { "$it kB/s" } ?: "Laufwerkswahl"))
         r.bufferMinPercent?.let { add("Puffer-Tiefstand" to "$it %") }
         r.errorCode?.let { add("Fehlerart" to it) }
+    }
+    r.verify?.let { v ->
+        val vColor = if (v.passed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (v.passed) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline, contentDescription = null, tint = vColor)
+            Spacer(Modifier.width(8.dp))
+            Text(v.text, color = vColor, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (v.compared > 0) {
+            Text("Prüfen: %.1f s, %.2f MiB/s".format(v.ms / 1000.0, v.meanKbps * 1000 / 1048576.0), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    if (ok && simulate) {
+        Text(
+            "Hinweis: Dieses Laufwerk kann danach eine Scheinspur zeigen – die Disc wirkt dann beschrieben, ist aber unlesbar. " +
+                "Einmal kurz vom Strom trennen, dann ist der Rohling wieder leer.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
     rows.forEach { (k, v) ->
         Row {

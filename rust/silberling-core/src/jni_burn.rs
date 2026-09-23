@@ -12,20 +12,30 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use jni::JNIEnv;
-use jni::objects::{JClass, JString};
+use jni::objects::{GlobalRef, JClass, JString, JValue};
+use jni::{JNIEnv, JavaVM};
 use jni::sys::{jint, jlong, jstring};
 use log::{info, warn};
 use serde_json::json;
 
 use crate::burn::plan::{self, BurnPlan, ImageBurnRequest, TestBurnRequest};
+use crate::burn::verify::{self, VerifyReport};
 use crate::burn::{BurnProgress, Burner};
+use crate::drive::CmdError;
 use crate::drive::medium::BlankInfo;
 use crate::image::file::FileImage;
+use crate::image::folder::{FileOpener, FolderImage};
+use crate::udf::build::{self, TreeEntry, UdfLayout};
 use crate::image::{ImageSource, PatternImage};
 use crate::jni_api::{guard, new_string_or_null, read_string};
 use crate::jni_drive::{drive_call, err, ok};
 use crate::jni_drive::UsbDrive;
+
+/// How long the drive may take to present the freshly closed disc.
+const VERIFY_READY_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+/// ≈4x DVD / ≈31x CD – the read cap the app uses everywhere (the drive dropped off the bus at
+/// full speed, logs/device-20260922b).
+const VERIFY_READ_KBPS: u32 = 4 * 1385;
 
 static PROGRESS: Mutex<Option<BurnProgress>> = Mutex::new(None);
 static CANCEL: AtomicBool = AtomicBool::new(false);
@@ -53,12 +63,39 @@ fn run<S: ImageSource>(d: &mut UsbDrive, plan: BurnPlan, image: &mut S) -> Strin
     CANCEL.store(false, Ordering::Relaxed);
     set_progress(None);
     let mut on_progress = |p: &BurnProgress| set_progress(Some(p.clone()));
+    let stats_interval = plan.options.stats_interval;
     let result = Burner::burn(d, plan.profile, image, plan.options, &mut on_progress, &CANCEL);
     match result {
-        Ok(report) => ok(&json!({ "report": report, "failed": false })),
+        Ok(mut report) => {
+            if plan.verify {
+                match read_back(d, image, report.start_lba, stats_interval) {
+                    Ok(v) => report.verify = Some(v),
+                    Err(e) if e.is_disconnected() => return err(&format!("Gebrannt, aber beim Prüfen getrennt: {}", e.hint()), true),
+                    Err(e) => {
+                        warn!("Prüfen nicht möglich: {e}");
+                        let mut v = VerifyReport { sectors: image.sector_count(), stopped: Some(format!("Laufwerk nicht bereit: {}", e.hint())), ..Default::default() };
+                        v.text = v.summary();
+                        report.verify = Some(v);
+                    }
+                }
+            }
+            ok(&json!({ "report": report, "failed": false }))
+        }
         Err(f) if f.error.is_disconnected() => err(&f.error.hint(), true),
         Err(f) => ok(&json!({ "report": *f.report, "failed": true })),
     }
+}
+
+/// Step 7.6: after the close chain, let the drive settle on the new disc and compare it with the
+/// image. The drive still believes in the blank (no capacity), so its medium state is dropped
+/// first; reading at a capped speed, like every other read in the app (power, see DriveManager).
+fn read_back<S: ImageSource>(d: &mut UsbDrive, image: &mut S, start_lba: u32, stats_interval: std::time::Duration) -> Result<VerifyReport, CmdError> {
+    info!("Brand fertig – Disc wird zurückgelesen und verglichen");
+    d.forget_medium("nach dem Brand");
+    d.wait_ready(VERIFY_READY_LIMIT)?;
+    d.set_read_speed(Some(VERIFY_READ_KBPS));
+    let mut on_progress = |p: &BurnProgress| set_progress(Some(p.clone()));
+    Ok(verify::verify(d, image, start_lba, stats_interval, &mut on_progress, &CANCEL))
 }
 
 /// Simulated burn of a test pattern. `request` is a [`TestBurnRequest`] as JSON.
@@ -170,4 +207,115 @@ pub extern "system" fn Java_de_ble1st_silberling_NativeBridge_nativeBurnProgress
 pub extern "system" fn Java_de_ble1st_silberling_NativeBridge_nativeBurnCancel<'l>(_env: JNIEnv<'l>, _class: JClass<'l>) {
     warn!("Brand: Abbruch angefordert");
     CANCEL.store(true, Ordering::Relaxed);
+}
+
+/// Kotlin's `burn.FolderSource`, which opens the scanned SAF documents by index.
+const FOLDER_SOURCE_CLASS: &str = "de/ble1st/silberling/burn/FolderSource";
+
+/// Opens the files of a folder burn through a callback into Kotlin (`FolderSource.openFd(I)I`,
+/// a detached fd or -1). Called from the burner's read-ahead thread, which is attached to the
+/// VM for that; the class is resolved up front on the JNI thread, where the app's class loader
+/// is in reach (a native thread would only see the system classes).
+struct JniOpener {
+    vm: JavaVM,
+    class: GlobalRef,
+}
+
+impl FileOpener for JniOpener {
+    fn open(&mut self, entry: usize) -> std::io::Result<std::fs::File> {
+        let io = |what: String| std::io::Error::other(what);
+        let mut env = self.vm.attach_current_thread_as_daemon().map_err(|e| io(format!("JNI-Anbindung des Lesethreads: {e}")))?;
+        let class: &JClass = self.class.as_obj().into();
+        let fd = match env.call_static_method(class, "openFd", "(I)I", &[JValue::Int(entry as i32)]).and_then(|v| v.i()) {
+            Ok(fd) => fd,
+            Err(e) => {
+                if env.exception_check().unwrap_or(false) {
+                    let _ = env.exception_describe();
+                    let _ = env.exception_clear();
+                }
+                return Err(io(format!("Kotlin-Rückruf openFd({entry}) fehlgeschlagen: {e}")));
+            }
+        };
+        if fd < 0 {
+            return Err(io("Android konnte die Datei nicht öffnen (gelöscht, verschoben oder keine Berechtigung mehr?)".into()));
+        }
+        // SAFETY: Kotlin detached this fd for us and never touches it again.
+        Ok(unsafe { <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(fd) })
+    }
+}
+
+fn folder_layout(entries_json: &str, volume_id: &str) -> Result<(UdfLayout, Vec<String>), String> {
+    let entries: Vec<TreeEntry> = serde_json::from_str(entries_json).map_err(|e| format!("Ordnerliste nicht lesbar: {e}"))?;
+    info!("Ordner: {} Einträge – {}", entries.len(), build::describe_tree(&entries));
+    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    let layout = build::plan(volume_id, &entries, now_ms)?;
+    Ok((layout, entries.into_iter().map(|e| e.path).collect()))
+}
+
+/// Phase 8.3: the layout a folder would get, without a drive – for the preview and the size
+/// check. `entries` is a JSON list of [`TreeEntry`]. Answers the [`build::LayoutSummary`].
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_de_ble1st_silberling_NativeBridge_nativeFolderPlan<'l>(mut env: JNIEnv<'l>, _class: JClass<'l>, entries: JString<'l>, volume_id: JString<'l>) -> jstring {
+    let entries = read_string(&mut env, &entries);
+    let volume_id = read_string(&mut env, &volume_id);
+    info!("JNI nativeFolderPlan(„{volume_id}“, {} B Liste)", entries.len());
+    let json = guard("nativeFolderPlan", err("interner Fehler (Panic) beim Planen", false), || match folder_layout(&entries, &volume_id) {
+        Ok((layout, _)) => ok(&layout.summary()),
+        Err(e) => {
+            warn!("Ordner-Layout abgelehnt: {e}");
+            err(&e, false)
+        }
+    });
+    new_string_or_null(&mut env, &json)
+}
+
+/// Burns a folder (Phase 8): plans the UDF layout again from `entries`, checks it against a fresh
+/// media report like an ISO, and streams the files through `FolderSource.openFd`. `request` is an
+/// [`ImageBurnRequest`]; the answer is like [`Java_de_ble1st_silberling_NativeBridge_nativeBurnImage`].
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_de_ble1st_silberling_NativeBridge_nativeBurnFolder<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    handle: jlong,
+    entries: JString<'l>,
+    volume_id: JString<'l>,
+    request: JString<'l>,
+) -> jstring {
+    let entries = read_string(&mut env, &entries);
+    let volume_id = read_string(&mut env, &volume_id);
+    let request = read_string(&mut env, &request);
+    info!("Ordner-Brand angefordert: „{volume_id}“, {request}");
+    let opener = env.get_java_vm().map_err(|e| e.to_string()).and_then(|vm| {
+        let class = env.find_class(FOLDER_SOURCE_CLASS).map_err(|e| e.to_string())?;
+        let class = env.new_global_ref(class).map_err(|e| e.to_string())?;
+        Ok(JniOpener { vm, class })
+    });
+    drive_call(&mut env, "nativeBurnFolder", handle, move |d| {
+        let opener = match opener {
+            Ok(o) => o,
+            Err(e) => return err(&format!("Rückruf zu FolderSource nicht einzurichten: {e}"), false),
+        };
+        let req: ImageBurnRequest = match serde_json::from_str(&request) {
+            Ok(r) => r,
+            Err(e) => return err(&format!("Anfrage nicht lesbar: {e}"), false),
+        };
+        let (layout, names) = match folder_layout(&entries, &volume_id) {
+            Ok(l) => l,
+            Err(e) => return err(&e, false),
+        };
+        let probe = plan::folder_probe(&layout);
+        let info = match fresh_medium(d) {
+            Ok(i) => i,
+            Err(envelope) => return envelope,
+        };
+        let plan = match plan::image(&info, &probe, &req) {
+            Ok(p) => p,
+            Err(why) => {
+                warn!("Ordner-Brand abgelehnt: {why}");
+                return err(&why, false);
+            }
+        };
+        let mut image = FolderImage::new(layout, opener, names);
+        run(d, plan, &mut image)
+    })
 }

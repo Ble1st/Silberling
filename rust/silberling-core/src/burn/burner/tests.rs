@@ -359,3 +359,92 @@ fn an_iso_file_lands_on_the_disc_byte_for_byte() {
     assert_eq!(disc[..content.len()], content[..], "file content on disc");
     assert!(disc[content.len()..].iter().all(|&b| b == 0), "tail of the last sector and padding are zero");
 }
+
+#[test]
+fn the_ramp_up_is_reported_apart_from_the_steady_rate() {
+    let mut sim = SimWriter::new(SimConfig::blank(Profile::CdR, 359_844));
+    let long = burn(&mut sim, Profile::CdR, 3000, fast(Profile::CdR)).result.unwrap();
+    assert!(long.ramp_up_ms.is_some());
+    assert!(long.steady_kbps.is_some_and(|k| k > 0));
+    // Shorter than the ramp-up: there is no "after".
+    let mut sim = SimWriter::new(SimConfig::blank(Profile::CdR, 359_844));
+    let short = burn(&mut sim, Profile::CdR, 500, fast(Profile::CdR)).result.unwrap();
+    assert!(short.ramp_up_ms.is_some());
+    assert_eq!(short.steady_kbps, None);
+}
+
+/// What a drive would read back from the simulated disc: sectors of a copy of its bytes.
+struct ReadBack(Vec<u8>);
+
+impl crate::source::SectorSource for ReadBack {
+    fn describe(&self) -> String {
+        "Simulator-Disc".into()
+    }
+    fn sector_count(&mut self) -> u64 {
+        (self.0.len() / SECTOR) as u64
+    }
+    fn read(&mut self, lba: u32, count: u32, buf: &mut [u8]) -> Result<(), crate::source::ReadError> {
+        let at = lba as usize * SECTOR;
+        let end = at + count as usize * SECTOR;
+        if end > self.0.len() {
+            return Err(crate::source::ReadError::OutOfRange { lba, count, total: (self.0.len() / SECTOR) as u64 });
+        }
+        buf.copy_from_slice(&self.0[at..end]);
+        Ok(())
+    }
+}
+
+#[test]
+fn a_burned_disc_verifies_against_its_image_and_a_flipped_bit_is_found() {
+    use crate::burn::verify::verify;
+    let mut sim = SimWriter::new(SimConfig::blank(Profile::DvdMinusR, 100_000));
+    let mut image = PatternImage::new(2000);
+    let mut cb = |_: &BurnProgress| {};
+    let report = Burner::burn(&mut sim, Profile::DvdMinusR, &mut image, fast(Profile::DvdMinusR), &mut cb, &AtomicBool::new(false)).unwrap();
+
+    let mut disc = ReadBack(sim.disc().to_vec());
+    let v = verify(&mut disc, &mut image, report.start_lba, Duration::ZERO, &mut |_| {}, &AtomicBool::new(false));
+    assert!(v.ok(), "{}", v.summary());
+    assert_eq!(v.compared, 2000);
+
+    disc.0[(report.start_lba as usize + 1234) * SECTOR + 7] ^= 0x01;
+    let v = verify(&mut disc, &mut image, report.start_lba, Duration::ZERO, &mut |_| {}, &AtomicBool::new(false));
+    assert_eq!(v.mismatched, 1);
+    assert_eq!(v.mismatch_ranges.ranges, [(1234, 1)]);
+}
+
+#[test]
+fn a_burned_folder_reads_back_as_udf_with_its_files() {
+    use crate::image::folder::{FileOpener, FolderImage};
+    use crate::udf::build::{TreeEntry, plan};
+    use std::io::Write;
+    struct Dir(std::path::PathBuf);
+    impl FileOpener for Dir {
+        fn open(&mut self, entry: usize) -> std::io::Result<std::fs::File> {
+            std::fs::File::open(self.0.join(entry.to_string()))
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("silberling-{}-burnfolder", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let files = [("Fotos/Strand.jpg", 300_000usize), ("LIESMICH.txt", 6)];
+    let mut entries = Vec::new();
+    for (i, (path, size)) in files.iter().enumerate() {
+        let d: Vec<u8> = (0..*size).map(|b| (b * 3 + i) as u8).collect();
+        std::fs::File::create(dir.join(i.to_string())).unwrap().write_all(&d).unwrap();
+        entries.push(TreeEntry { path: path.to_string(), is_dir: false, size: *size as u64, mtime_ms: 0 });
+    }
+    let layout = plan("ORDNER", &entries, 0).unwrap();
+    let mut image = FolderImage::new(layout, Dir(dir.clone()), files.iter().map(|f| f.0.to_string()).collect());
+
+    let mut sim = SimWriter::new(SimConfig::blank(Profile::DvdMinusR, 100_000));
+    let mut cb = |_: &BurnProgress| {};
+    let report = Burner::burn(&mut sim, Profile::DvdMinusR, &mut image, fast(Profile::DvdMinusR), &mut cb, &AtomicBool::new(false)).unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+
+    let written = report.layout.image_sectors as usize;
+    let mut disc = crate::source::mem::MemSource::new(sim.disc()[..written * SECTOR].to_vec());
+    let vol = crate::udf::UdfVolume::open(&mut disc).unwrap();
+    let e = vol.lookup(&mut disc, "Fotos/Strand.jpg").unwrap();
+    let fe = vol.file_entry(&mut disc, &e.icb).unwrap();
+    assert_eq!(vol.read_data(&mut disc, &fe, 1 << 20).unwrap(), (0..300_000usize).map(|b| (b * 3) as u8).collect::<Vec<_>>());
+}

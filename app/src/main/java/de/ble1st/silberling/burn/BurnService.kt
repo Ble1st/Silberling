@@ -128,7 +128,8 @@ class BurnService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         val (title, text) = when {
             final == null -> "Brennen beendet" to "Laufwerk getrennt?"
-            final.report?.failed == false -> (if (final.simulate) "Simulation durchgelaufen" else "Brand fertig") to final.title
+            final.report?.failed == false && final.report.verify?.passed == false -> "Brand fertig, Prüfung FEHLGESCHLAGEN" to final.report.verify.text
+            final.report?.failed == false -> (if (final.simulate) "Simulation durchgelaufen" else if (final.report.verify?.passed == true) "Gebrannt und geprüft" else "Brand fertig") to final.title
             final.report != null -> "Brand fehlgeschlagen" to (final.report.error ?: final.title)
             final.error != null -> "Brand nicht gestartet" to final.error
             else -> "Brennen beendet" to "Laufwerk getrennt – Details im Log"
@@ -152,7 +153,7 @@ class BurnService : Service() {
 
     private fun bucket(r: BurnRun): String {
         val p = r.progress ?: return "start"
-        val percent = if (p.phase == "Write") (p.fraction * 100).toInt() else p.phasePercent?.toInt() ?: -1
+        val percent = if (p.countsSectors) (p.fraction * 100).toInt() else p.phasePercent?.toInt() ?: -1
         return "${p.phase}/$percent/${r.cancelRequested}"
     }
 
@@ -166,7 +167,7 @@ class BurnService : Service() {
         when {
             run?.cancelRequested == true -> b.setContentText("Wird abgebrochen …").setProgress(0, 0, true)
             p == null -> b.setContentText("Rohling wird geprüft …").setProgress(0, 0, true)
-            p.phase == "Write" -> b.setContentText("${p.doneMib} / ${p.totalMib} MiB").setProgress(1000, (p.fraction * 1000).toInt(), false)
+            p.countsSectors -> b.setContentText((if (p.phase == "Verify") "Prüfen: " else "") + "${p.doneMib} / ${p.totalMib} MiB").setProgress(1000, (p.fraction * 1000).toInt(), false)
             else -> {
                 b.setContentText(p.phaseText + (p.phasePercent?.let { " – %.0f %%".format(it) } ?: " …"))
                 p.phasePercent?.let { b.setProgress(100, it.toInt(), false) } ?: b.setProgress(0, 0, true)

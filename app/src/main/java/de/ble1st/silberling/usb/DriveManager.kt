@@ -19,6 +19,8 @@ import androidx.core.content.IntentCompat
 import de.ble1st.silberling.NativeBridge
 import de.ble1st.silberling.burn.BurnImage
 import de.ble1st.silberling.burn.BurnService
+import de.ble1st.silberling.burn.FolderSource
+import de.ble1st.silberling.burn.SimulationMemory
 import de.ble1st.silberling.log.SLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -347,12 +349,14 @@ object DriveManager {
      * Phase 7.5: burns the image file behind [uri] – simulated (laser off) or for real. Rust
      * probes the file again, inspects the blank again and refuses a real burn of a file without
      * ISO 9660/UDF or one that does not fit. The fd is opened on the drive dispatcher right
-     * before the burn and owned by Rust from then on.
+     * before the burn and owned by Rust from then on. With [verify] (7.6), Rust reads the disc
+     * back afterwards and compares it with the file.
      */
-    fun startImageBurn(uri: Uri, label: String, sizeMib: Int, writeKbps: Long?, simulate: Boolean) {
+    fun startImageBurn(uri: Uri, label: String, sizeMib: Int, writeKbps: Long?, simulate: Boolean, verify: Boolean) {
         val request = JSONObject().apply {
             put("write_kbps", writeKbps ?: JSONObject.NULL)
             put("simulate", simulate)
+            put("verify", verify)
         }.toString()
         SLog.i(TAG, "UI: ${if (simulate) "Simulation" else "ECHTER Brand"} von „$label“ ($sizeMib MiB), Tempo ${writeKbps?.let { "$it kB/s" } ?: "Laufwerkswahl"}")
         val title = if (simulate) "„$label“ – Simulation" else "„$label“ – wird gebrannt"
@@ -361,6 +365,24 @@ object DriveManager {
                 is NativeResult.Err -> JSONObject().put("ok", false).put("error", fd.message).put("disconnected", false).toString()
                 is NativeResult.Ok -> NativeBridge.nativeBurnImage(s.handle, fd.value, label, request)
             }
+        }
+    }
+
+    /**
+     * Phase 8: burns the folder picked in [FolderSource] as a UDF 1.02 disc – simulated or for
+     * real, with the same checks as an image (Rust plans the layout again from the same scan).
+     */
+    fun startFolderBurn(volumeId: String, sizeMib: Int, writeKbps: Long?, simulate: Boolean, verify: Boolean) {
+        val entries = FolderSource.entriesJson()
+        val request = JSONObject().apply {
+            put("write_kbps", writeKbps ?: JSONObject.NULL)
+            put("simulate", simulate)
+            put("verify", verify)
+        }.toString()
+        SLog.i(TAG, "UI: ${if (simulate) "Simulation" else "ECHTER Brand"} von Ordner „$volumeId“ ($sizeMib MiB, ${entries.length} B Liste), Tempo ${writeKbps?.let { "$it kB/s" } ?: "Laufwerkswahl"}")
+        val title = if (simulate) "Ordner „$volumeId“ – Simulation" else "Ordner „$volumeId“ – wird gebrannt"
+        runBurn(BurnRun(title, simulate = simulate, sizeMib = sizeMib, writeKbps = writeKbps)) { s ->
+            NativeBridge.nativeBurnFolder(s.handle, entries, volumeId, request)
         }
     }
 
@@ -407,7 +429,16 @@ object DriveManager {
                 is NativeResult.Ok -> {
                     val r = result.value
                     SLog.i(TAG, "${run.title}: ${if (r.failed) "fehlgeschlagen: ${r.error}" else "fertig"} – ${r.writtenSectors}/${r.writeSectors} Sektoren, ${r.meanKbps} kB/s im Mittel, ${r.durationMs} ms")
-                    updateConnected { it.copy(busy = null, burn = it.burn?.copy(report = r)) }
+                    if (r.simulate && r.writtenSectors > 0) SimulationMemory.remember(app, r.profile, r.writtenSectors)
+                    r.verify?.let { v -> SLog.i(TAG, "Prüfung: ${if (v.passed) "bestanden" else "NICHT bestanden"} – ${v.text}") }
+                    if (!r.simulate && r.writtenSectors > 0) {
+                        // The blank is gone; what is in the tray now is a disc with a file system.
+                        SLog.i(TAG, "Echter Brand vorbei – Rohlingsbericht verworfen, Dateiliste wird gelesen")
+                        updateConnected { it.copy(busy = null, burn = it.burn?.copy(report = r), blank = null, listing = null, listingError = null, analysis = null) }
+                        listDisc()
+                    } else {
+                        updateConnected { it.copy(busy = null, burn = it.burn?.copy(report = r)) }
+                    }
                 }
                 is NativeResult.Err -> if (result.disconnected) {
                     handleDisconnect(s)
@@ -425,6 +456,32 @@ object DriveManager {
         SLog.w(TAG, "UI: Brand abbrechen")
         NativeBridge.nativeBurnCancel()
         updateConnected { it.copy(burn = it.burn?.copy(cancelRequested = true)) }
+    }
+
+    /** `busy` label while the file explorer copies a file off the disc. */
+    const val EXPORT_BUSY = "Datei exportieren"
+
+    /**
+     * File explorer access to the drive (see `ui/files`). [block] gets the native handle and runs
+     * on [nativeDispatcher], so it never overlaps another drive command. Refused while burning;
+     * with [exclusive] (an export, minutes long) only when the drive is idle, and the drive is
+     * marked [EXPORT_BUSY] meanwhile so polling and the automatic listing pause.
+     */
+    suspend fun <T> explorerCall(what: String, exclusive: Boolean, block: (Long) -> NativeResult<T>): NativeResult<T> {
+        val s = session ?: return NativeResult.Err("Kein Laufwerk verbunden", false)
+        val current = _state.value as? DriveState.Connected ?: return NativeResult.Err("Laufwerk nicht bereit", false)
+        if (current.busy == BURN_BUSY || (exclusive && current.busy != null)) {
+            SLog.w(TAG, "Explorer ($what) abgelehnt: beschäftigt mit ${current.busy}")
+            return NativeResult.Err("Laufwerk ist beschäftigt: ${current.busy}", false)
+        }
+        if (exclusive) updateConnected { it.copy(busy = EXPORT_BUSY) }
+        val result = withContext(nativeDispatcher) {
+            if (exclusive) setSpeed(s.handle, READ_KBPS, "Explorer: $what")
+            block(s.handle)
+        }
+        if (exclusive) updateConnected { if (it.busy == EXPORT_BUSY) it.copy(busy = null) else it }
+        if (result is NativeResult.Err && result.disconnected && session === s) handleDisconnect(s)
+        return result
     }
 
     fun dismissBurn() = updateConnected { if (it.busy == BURN_BUSY) it else it.copy(burn = null) }
@@ -454,7 +511,10 @@ object DriveManager {
                     handleDisconnect(s)
                 } else {
                     SLog.w(TAG, "Dateiliste fehlgeschlagen nach $ms ms: ${result.message}")
-                    updateConnected { it.copy(busy = null, listingError = result.message) }
+                    // The phantom track a simulation leaves behind looks exactly like this.
+                    val sim = if (result.message.startsWith("Disc nicht lesbar")) SimulationMemory.describe(app) else null
+                    sim?.let { SLog.i(TAG, "Hinweis zur unlesbaren Disc: $it") }
+                    updateConnected { it.copy(busy = null, listingError = result.message + (sim?.let { s -> "\n$s" } ?: "")) }
                 }
             }
         }

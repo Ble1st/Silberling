@@ -88,6 +88,8 @@ pub enum BurnPhase {
     CloseTrack,
     CloseSession,
     Finalize,
+    /// Reading the disc back and comparing (7.6), after the close chain.
+    Verify,
     Done,
 }
 
@@ -103,6 +105,7 @@ impl BurnPhase {
             BurnPhase::CloseTrack => "Track schließen",
             BurnPhase::CloseSession => "Session schließen",
             BurnPhase::Finalize => "Disc finalisieren",
+            BurnPhase::Verify => "Prüfen (zurücklesen und vergleichen)",
             BurnPhase::Done => "Fertig",
         }
     }
@@ -146,6 +149,11 @@ pub struct BurnReport {
     pub duration_ms: u64,
     pub write_ms: u64,
     pub mean_kbps: u32,
+    /// Mean rate after the ramp-up (the first [RAMP_UP_SECTORS]), which on a small image
+    /// otherwise dominates `mean_kbps`: 6.7 MiB at 10x showed "543 kB/s" for a steady 1.5 MiB/s.
+    pub steady_kbps: Option<u32>,
+    /// How long the first [RAMP_UP_SECTORS] took: spin-up and laser calibration.
+    pub ramp_up_ms: Option<u64>,
     /// Slowest full stats interval.
     pub min_kbps: Option<u32>,
     pub max_write_ms: u64,
@@ -156,6 +164,8 @@ pub struct BurnReport {
     pub steps: Vec<StepTiming>,
     pub error_code: Option<&'static str>,
     pub error: Option<String>,
+    /// Read-back comparison after a real burn (7.6); filled in by the caller, not the burner.
+    pub verify: Option<super::verify::VerifyReport>,
 }
 
 #[derive(Debug)]
@@ -205,6 +215,8 @@ impl<'a, D: BurnDevice> Burner<'a, D> {
             duration_ms: 0,
             write_ms: 0,
             mean_kbps: 0,
+            steady_kbps: None,
+            ramp_up_ms: None,
             min_kbps: None,
             max_write_ms: 0,
             max_write_lba: 0,
@@ -214,6 +226,7 @@ impl<'a, D: BurnDevice> Burner<'a, D> {
             steps: Vec::new(),
             error_code: None,
             error: None,
+            verify: None,
         };
         let mut b = Burner { dev, profile, opts, progress, cancel, report, last_track: 1, bg_format_status: 3, close_session_after: false, started: Instant::now() };
         let result = b.run(image);
@@ -593,6 +606,7 @@ impl<'a, D: BurnDevice> Burner<'a, D> {
         let mut tick = Instant::now();
         let mut tick_sectors = 0u32;
         let mut done = 0u32;
+        let mut ramped: Option<(Instant, u32)> = None;
         while done < total {
             if self.cancel.load(Ordering::Relaxed) {
                 return Err(WriteError::Aborted { lba: start + done });
@@ -618,6 +632,10 @@ impl<'a, D: BurnDevice> Burner<'a, D> {
             self.report.write_commands += 1;
             done += (chunk.len() / SECTOR) as u32;
             self.report.written_sectors = done;
+            if ramped.is_none() && done >= RAMP_UP_SECTORS.min(total) {
+                ramped = Some((Instant::now(), done));
+                self.report.ramp_up_ms = Some(begun.elapsed().as_millis() as u64);
+            }
 
             if tick.elapsed() >= self.opts.stats_interval || done == total {
                 let secs = tick.elapsed().as_secs_f64().max(1e-6);
@@ -653,7 +671,19 @@ impl<'a, D: BurnDevice> Burner<'a, D> {
                 tick_sectors = done;
             }
         }
-        info!("Alle {total} Sektoren geschrieben ({} WRITE-Kommandos), größte Einzeldauer {} ms", self.report.write_commands, self.report.max_write_ms);
+        if let Some((at, from)) = ramped
+            && done > from
+        {
+            let secs = at.elapsed().as_secs_f64().max(1e-6);
+            self.report.steady_kbps = Some(((done - from) as f64 * SECTOR as f64 / 1000.0 / secs) as u32);
+        }
+        info!(
+            "Alle {total} Sektoren geschrieben ({} WRITE-Kommandos), größte Einzeldauer {} ms, Anlauf {}, danach {}",
+            self.report.write_commands,
+            self.report.max_write_ms,
+            self.report.ramp_up_ms.map(|m| format!("{:.1} s", m as f64 / 1000.0)).unwrap_or_else(|| "–".into()),
+            self.report.steady_kbps.map(|k| format!("{k} kB/s")).unwrap_or_else(|| "–".into())
+        );
         Ok(())
     }
 
@@ -708,10 +738,12 @@ impl<'a, D: BurnDevice> Burner<'a, D> {
             r.write_commands
         );
         info!(
-            "Dauer gesamt {:.1} s, Schreiben {:.1} s, Rate mittel {} kB/s, minimal {} (ohne Anlauf), größte WRITE-Dauer {} ms bei LBA {}",
+            "Dauer gesamt {:.1} s, Schreiben {:.1} s (davon Anlauf {}), Rate mittel {} kB/s, ohne Anlauf {}, minimal {} (ohne Anlauf), größte WRITE-Dauer {} ms bei LBA {}",
             r.duration_ms as f64 / 1000.0,
             r.write_ms as f64 / 1000.0,
+            r.ramp_up_ms.map(|m| format!("{:.1} s", m as f64 / 1000.0)).unwrap_or_else(|| "–".into()),
             r.mean_kbps,
+            r.steady_kbps.map(|k| format!("{k} kB/s")).unwrap_or_else(|| "–".into()),
             r.min_kbps.map(|m| format!("{m} kB/s")).unwrap_or_else(|| "–".into()),
             r.max_write_ms,
             r.max_write_lba

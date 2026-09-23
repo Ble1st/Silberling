@@ -437,7 +437,8 @@ Ohne die kostet jeder Fehlversuch einen Rohling.
     10x/16x/24x (die App zeigte 11,8x/18,8x/28,2x); 1,50 MiB/s Nutzdaten sind genau 10x. Die
     Mindest-Rate der Bilanz zählt den Anlauf (erste 2 MiB) nicht mehr mit, ein WRITE über 1 s
     bekommt eine eigene Logzeile, der Stromprüfungs-Text nennt das Kriterium, das gegriffen hat.
-- 7.5 **✅ gebaut 2026-09-23, am Gerät noch ungetestet.** ISO-Datei brennen:
+- 7.5 **✅ erledigt 2026-09-23, Simulation am Gerät getestet** (`logs/device-20260923b`: 6,7-MiB-UDF-ISO
+  auf CD-R, 10x, sauber durch; Vordergrund-Dienst + Wakelock liefen). ISO-Datei brennen:
   - `image::file::FileImage`: positionsgenaues Lesen auf dem von Kotlin abgegebenen SAF-fd, keine
     Kopie; ein letzter angebrochener Sektor wird mit Nullen aufgefüllt. `probe()` sucht ISO 9660
     (PVD „CD001“ in Sektor 16, Volume-ID) und UDF (BEA01 + NSR02/03 in Sektor 16–31).
@@ -455,7 +456,34 @@ Ohne die kostet jeder Fehlversuch einen Rohling.
     Bestätigungsdialog. Fortschritt und Bilanz in derselben Karte wie beim Probebrand.
   - Host-Test: eine echte Datei (1000,5 Sektoren) durch den Brenner in den Simulator, Byte-Vergleich
     samt genullter Auffüllung.
-- 7.6 Close-Kette + `burn/verify.rs` (Zurücklesen und vergleichen).
+- **Nachbesserungen aus `logs/device-20260923b`:**
+  - **Scheinspur nach Simulation:** Das GP57ES40 meldete die unberührte CD-R später als CD-ROM
+    mit 25602 Sektoren (= simulierte 25600 + 2 Auslaufblöcke), bis es einmal stromlos war. Die
+    Dateiliste mahlte darauf ~60 s durch L-EC-Fehler (3/11/05). Jetzt: `source::budget::ErrorBudget`
+    lässt das UDF-Öffnen nach 2 Medienfehlern aufgeben, solange noch *kein* Sektor lesbar war (eine
+    zerkratzte Disc, die überhaupt etwas liefert, bekommt weiter die volle Behandlung); die App merkt
+    sich die letzte Simulation (`SimulationMemory`) und nennt sie in der Fehlermeldung; die
+    Brennbilanz einer Simulation weist auf die Scheinspur hin.
+  - „Rohling prüfen“ direkt nach dem Einlegen meldete „kein Medium“: `inspect_medium` wartet jetzt
+    bis 30 s, solange das Laufwerk ohne Profil antwortet und „wird bereit“ meldet.
+  - Brennbilanz: Anlaufzeit und Rate *nach* dem Anlauf getrennt (bei 6,7 MiB stand da „mittel
+    543 kB/s“ für konstante 1,5 MiB/s).
+  - Stromurteil: Wird das Telefon beim Trennen geladen, hängt der Hub am Netzteil – dann kein
+    „Verdacht auf Strommangel“ mehr (das war ein Fehlalarm beim Abziehen von Hand).
+- 7.6 **✅ gebaut 2026-09-23, am Gerät noch ungetestet.** Die Close-Kette stand schon seit 7.3 (je
+  Profil im Rezept). Neu ist das Prüfen:
+  - `burn::verify::verify` liest nach einem **echten** Brand die Disc ab der Start-LBA zurück und
+    vergleicht Sektor für Sektor mit dem Image (nur die Image-Sektoren – Auffüllung und die
+    TAO-Auslaufblöcke nicht). Ein Stück, das nicht am Stück lesbar ist, wird einzeln gelesen;
+    unlesbare und abweichende Sektoren landen als Bereiche im `VerifyReport`, die ersten zehn
+    Abweichungen mit erstem abweichendem Byte im Log. Trennung/Abbruch beenden die Prüfung mit
+    Begründung, nie mit Absturz.
+  - Davor: `Drive::forget_medium` (die gemerkte Kapazität gehört zum Rohling),
+    `Drive::wait_ready` (bis 60 s), Lesetempo gedeckelt wie überall (≈4x DVD).
+  - Schalter „Danach prüfen“ (Vorgabe an), Fortschritt „Prüfen“ in Karte und Benachrichtigung,
+    Ergebnis grün/rot in der Bilanz. Nach einem echten Brand liest die App gleich die Dateiliste.
+  - Host-Tests: Prüfen gegen Speicher-Disc (identisch, verschoben, abweichend, unlesbar, getrennt,
+    abgebrochen) und Brennen in den Simulator + Zurücklesen mit einem gekippten Bit.
 
 **Testkarte Phase 7**
 
@@ -467,7 +495,7 @@ Ohne die kostet jeder Fehlversuch einen Rohling.
 | 3 | Tab „Brennen“, ISO wählen, **Simulation** starten (7.5) | Läuft komplett durch, Rohling danach noch leer | `Brennquelle „…“ geprüft: ISO 9660 …`, `Brennplan: … SIMULATION`, `Test-Write aktiv`, jede Sekunde `LBA …`, am Ende `BRENNBILANZ` |
 | 3b | Beliebige Nicht-ISO-Datei wählen (7.5) | „Kein Disc-Image erkannt“, Simulationsschalter gesperrt an, kein roter Knopf | `Brennquelle „…“ geprüft: kein ISO 9660 und kein UDF erkannt` |
 | 4 | Simulation mit **1x** statt 2x | Rate ≈ 1,35 MiB/s, Puffer bleibt voll | `Schreibtempo gesetzt: 1x (1385 kB/s)` |
-| 5 | Echter Brand auf DVD-RW | Disc danach lesbar, Dateiliste stimmt | `CLOSE TRACK (Func 1) … ok nach … s`, `CLOSE SESSION (Func 2) … ok nach … s`, `Verifikation: 2295104 Sektoren, 0 Abweichungen` |
+| 5 | Echter Brand (7.6), z. B. kleine ISO auf CD-R, „Danach prüfen“ an | Bilanz grün „Disc geprüft: alle … Sektoren … identisch“, danach Dateiliste der gebrannten Disc | `CLOSE TRACK (Func 1) … ok nach … s`, `CLOSE SESSION (Func 2) … ok nach … s`, `Verifikation: 2295104 Sektoren, 0 Abweichungen` |
 | 6 | Während des Brennens **Kabel abziehen** | Sofortiger Abbruch mit Klartext, kein Nachzügler | `Riegel zu` genau einmal, `Brand abgebrochen bei LBA …`, `Stromverlauf vor dem Trennen` |
 | 7 | Brennen **ohne Hub-Netzteil** versuchen (Laufwerk direkt am Handy) | Warnkasten „scheint aus dem Handyakku versorgt zu werden“, Brennen bleibt möglich | `Stromprüfung: Entladung … während Medienprüfung → externe Versorgung nicht nachgewiesen` |
 | 7b | Brennen **mit Hub-Netzteil** (der Normalfall) | Kein Warnkasten | `Stromprüfung: Quelle USB, CURRENT_NOW ≥ 0 → externe Versorgung bestätigt` |
@@ -479,6 +507,32 @@ Ohne die kostet jeder Fehlversuch einen Rohling.
 - 8.3 Ordnerauswahl über SAF, Größenprüfung gegen die Rohlingskapazität, Vorschau der Struktur.
 - 8.4 VIDEO_TS-Sonderweg: Erkennen, korrekte Reihenfolge (VIDEO_TS.IFO zuerst), UDF 1.02 erzwingen.
 - 8.5 Optional ISO9660-Brücke.
+
+**Stand 2026-09-23: 8.1–8.4 umgesetzt, Host-Tests grün, am Gerät noch nicht getestet. 8.5 offen.**
+
+- **8.1 – `udf::build`** (neu; `udf::writer` bleibt der Testbild-Schreiber).
+  - `plan(volume, entries, now)` baut das Layout. Nur die Metadaten liegen im Speicher, ein Sektor pro File Entry.
+  - VRS; Haupt- und Reserve-VDS mit PVD, IUVD, PD, LVD, USD und TD.
+  - LVID „closed“ mit Datei- und Ordnerzahl.
+  - AVDP bei 256 und im letzten Sektor. Die Gesamtgröße ist auf 16 Sektoren gerundet.
+  - Namen in CS0: Latin-1 oder UTF-16. Zeitstempel in UTC. Dateien über 1 GiB bekommen mehrere short_ads.
+  - PC-Gegenprobe `cargo run --example make_folder_image -- ORDNER out.udf NAME`:
+    - `udfinfo` meldet `udfrev=1.02`, `integrity=closed`, `accesstype=readonly`.
+    - `7z x` und `diff -r` gegen den Ausgangsordner: gleich.
+- **8.2 – `image::folder::FolderImage`**.
+  - Die Metadaten kommen aus dem Layout, die Dateidaten aus den Quelldateien.
+  - Die Dateien öffnet der `FileOpener`, auf Android per JNI-Rückruf `FolderSource.openFd(index)` vom Vorauslese-Thread des Brenners aus.
+  - Ist eine Datei kürzer geworden oder fehlt sie, stoppt der Brand mit ihrem Namen.
+  - Es gibt keinen eigenen Thread: Der Brenner liest schon voraus.
+- **8.3 – Kotlin `burn/FolderSource`**.
+  - `OpenDocumentTree`, Scan über `DocumentsContract`, Layout-Vorschau über `nativeFolderPlan` im Tab „Brennen“ → „Ordner“.
+  - Der Disc-Name ist änderbar.
+  - Größen- und Rohlingsprüfung wie bei einer ISO (`burn::plan::folder_probe` → `plan::image`), also vor dem ersten WRITE.
+- **8.4 – VIDEO_TS**.
+  - Wird im Wurzelordner erkannt. Wählt man VIDEO_TS selbst, landet es als `VIDEO_TS/` auf der Disc.
+  - Namen in Großbuchstaben; ein fehlendes `AUDIO_TS` wird ergänzt.
+  - Reihenfolge: VIDEO_TS.IFO/VOB/BUP, dann je Titelsatz IFO, Menü-VOB, Titel-VOBs, BUP. Zusammenhängend, ohne Lücken.
+  - Warnung bei fehlendem VIDEO_TS.IFO, bei fremden Dateien und bei Größen, die kein Vielfaches von 2048 sind.
 
 **Testkarte Phase 8**
 

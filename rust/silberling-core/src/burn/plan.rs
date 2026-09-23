@@ -35,6 +35,13 @@ pub struct TestBurnRequest {
 pub struct ImageBurnRequest {
     pub write_kbps: Option<u32>,
     pub simulate: bool,
+    /// Read the disc back and compare after a real burn (7.6). On by default.
+    #[serde(default = "yes")]
+    pub verify: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone)]
@@ -42,6 +49,8 @@ pub struct BurnPlan {
     pub profile: Profile,
     pub sectors: u32,
     pub options: BurnOptions,
+    /// Compare the disc with the image afterwards; never for a simulation (nothing to read).
+    pub verify: bool,
 }
 
 /// The checks every burn shares: a writable, burnable medium, simulation only where the medium
@@ -86,7 +95,7 @@ pub fn test_pattern(info: &BlankInfo, req: &TestBurnRequest) -> Result<BurnPlan,
         return Err("Das Testmuster braucht mindestens einen Sektor.".into());
     }
     let sectors = req.sectors.min(free_blocks(info));
-    Ok(BurnPlan { profile, sectors, options })
+    Ok(BurnPlan { profile, sectors, options, verify: false })
 }
 
 /// Burn of an ISO file. Unlike the pattern, an image that does not fit is refused, not cut.
@@ -126,7 +135,21 @@ pub fn image(info: &BlankInfo, probe: &ImageProbe, req: &ImageBurnRequest) -> Re
         layout.write_sectors,
         free
     );
-    Ok(BurnPlan { profile, sectors: probe.sectors, options })
+    Ok(BurnPlan { profile, sectors: probe.sectors, options, verify: req.verify && !req.simulate })
+}
+
+/// A folder turned into a UDF layout (Phase 8) goes through [`image`] like any file: this is
+/// its probe. Always "recognised" – we wrote the file system ourselves.
+pub fn folder_probe(layout: &crate::udf::build::UdfLayout) -> ImageProbe {
+    ImageProbe {
+        label: format!("Ordner „{}“", layout.volume_id),
+        bytes: layout.total_sectors as u64 * 2048,
+        sectors: layout.total_sectors,
+        iso9660: false,
+        udf: true,
+        volume_id: Some(layout.volume_id.clone()),
+        filesystem: if layout.video_ts.is_some() { "UDF 1.02 (DVD-Video)".into() } else { "UDF 1.02".into() },
+    }
 }
 
 #[cfg(test)]
@@ -210,16 +233,26 @@ mod tests {
 
     #[test]
     fn a_recognised_iso_is_burned_for_real() {
-        let p = image(&cd_r(), &iso(200_000, true), &ImageBurnRequest { write_kbps: Some(2822), simulate: false }).unwrap();
+        let p = image(&cd_r(), &iso(200_000, true), &ImageBurnRequest { write_kbps: Some(2822), simulate: false, verify: true }).unwrap();
         assert!(!p.options.simulate);
         assert!(p.options.finalize);
         assert_eq!(p.sectors, 200_000);
         assert_eq!(p.options.write_kbps, Some(2822));
+        assert!(p.verify, "a real burn is read back");
+    }
+
+    #[test]
+    fn a_simulation_is_never_verified_and_verify_defaults_to_on() {
+        let req: ImageBurnRequest = serde_json::from_str(r#"{"write_kbps":null,"simulate":true}"#).unwrap();
+        assert!(req.verify);
+        assert!(!image(&cd_r(), &iso(1000, true), &req).unwrap().verify);
+        let off: ImageBurnRequest = serde_json::from_str(r#"{"write_kbps":null,"simulate":false,"verify":false}"#).unwrap();
+        assert!(!image(&cd_r(), &iso(1000, true), &off).unwrap().verify);
     }
 
     #[test]
     fn an_unrecognised_file_may_only_be_simulated() {
-        let real = ImageBurnRequest { write_kbps: None, simulate: false };
+        let real = ImageBurnRequest { write_kbps: None, simulate: false, verify: true };
         assert!(image(&cd_r(), &iso(1000, false), &real).unwrap_err().contains("Simulation geht trotzdem"));
         let sim = ImageBurnRequest { simulate: true, ..real };
         assert!(image(&cd_r(), &iso(1000, false), &sim).unwrap().options.simulate);
@@ -227,7 +260,7 @@ mod tests {
 
     #[test]
     fn an_iso_that_does_not_fit_is_refused_not_cut() {
-        let r = ImageBurnRequest { write_kbps: None, simulate: false };
+        let r = ImageBurnRequest { write_kbps: None, simulate: false, verify: true };
         let e = image(&cd_r(), &iso(359_845, true), &r).unwrap_err();
         assert!(e.contains("passt nicht") && e.contains("359845"), "{e}");
         assert!(image(&cd_r(), &iso(359_844, true), &r).is_ok());
@@ -237,15 +270,25 @@ mod tests {
     fn padding_counts_against_the_free_space() {
         // DVD+R pads the last chunk to 16 sectors: 1001 sectors need 1008.
         let plus = BlankInfo { writable: Some(Profile::DvdPlusR), can_simulate: false, free_blocks: Some(1005), ..cd_r() };
-        let r = ImageBurnRequest { write_kbps: None, simulate: false };
+        let r = ImageBurnRequest { write_kbps: None, simulate: false, verify: true };
         assert!(image(&plus, &iso(1001, true), &r).unwrap_err().contains("passt nicht"));
         assert!(image(&plus, &iso(992, true), &r).is_ok());
     }
 
     #[test]
+    fn a_folder_that_does_not_fit_is_refused_before_anything_is_written() {
+        let entries = vec![crate::udf::build::TreeEntry { path: "gross.bin".into(), is_dir: false, size: 800 * 1024 * 1024, mtime_ms: 0 }];
+        let layout = crate::udf::build::plan("X", &entries, 0).unwrap();
+        let probe = folder_probe(&layout);
+        assert!(probe.recognised());
+        let r = ImageBurnRequest { write_kbps: None, simulate: false, verify: true };
+        assert!(image(&cd_r(), &probe, &r).unwrap_err().contains("passt nicht"));
+    }
+
+    #[test]
     fn simulating_an_iso_on_dvd_plus_r_is_refused() {
         let plus = BlankInfo { writable: Some(Profile::DvdPlusR), can_simulate: false, ..cd_r() };
-        let e = image(&plus, &iso(1000, true), &ImageBurnRequest { write_kbps: None, simulate: true }).unwrap_err();
+        let e = image(&plus, &iso(1000, true), &ImageBurnRequest { write_kbps: None, simulate: true, verify: true }).unwrap_err();
         assert!(e.contains("nicht simuliert"));
     }
 }
