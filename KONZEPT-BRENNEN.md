@@ -417,7 +417,7 @@ Ohne die kostet jeder Fehlversuch einen Rohling.
   - Schreibtempo wie libburns `mmc_set_speed`: DVD per SET STREAMING (Lese- und Schreibrate
     getrennt, End-LBA aus dem Geschwindigkeits-Deskriptor des Laufwerks), CD per SET CD SPEED,
     auch als Rückfall. Ablehnung ist kein Fehler, nur eine Warnung im Log.
-  - `burn::test_burn::plan` prüft die Anfrage gegen einen **frischen** Medienbericht
+  - `burn::plan::test_pattern` (bis 7.4 `test_burn::plan`) prüft die Anfrage gegen einen **frischen** Medienbericht
     (`inspect_medium` direkt vor dem Brand) und **lehnt alles außer Simulation ab** – ein
     Testmuster echt zu brennen, wäre nur ein verschwendeter Rohling.
   - JNI `nativeBurnTest` (blockiert auf dem Laufwerks-Dispatcher), `nativeBurnProgress` und
@@ -437,7 +437,24 @@ Ohne die kostet jeder Fehlversuch einen Rohling.
     10x/16x/24x (die App zeigte 11,8x/18,8x/28,2x); 1,50 MiB/s Nutzdaten sind genau 10x. Die
     Mindest-Rate der Bilanz zählt den Anlauf (erste 2 MiB) nicht mehr mit, ein WRITE über 1 s
     bekommt eine eigene Logzeile, der Stromprüfungs-Text nennt das Kriterium, das gegriffen hat.
-- 7.5 `image::FileImage` (ISO über SAF) + `BurnScreen` mit Fortschritt.
+- 7.5 **✅ gebaut 2026-09-23, am Gerät noch ungetestet.** ISO-Datei brennen:
+  - `image::file::FileImage`: positionsgenaues Lesen auf dem von Kotlin abgegebenen SAF-fd, keine
+    Kopie; ein letzter angebrochener Sektor wird mit Nullen aufgefüllt. `probe()` sucht ISO 9660
+    (PVD „CD001“ in Sektor 16, Volume-ID) und UDF (BEA01 + NSR02/03 in Sektor 16–31).
+  - `burn::plan::image` prüft gegen den frischen Medienbericht: **echt nur mit erkanntem
+    ISO 9660/UDF** (eine umbenannte Urlaubsfoto-Datei kostet sonst einen Rohling), Simulation
+    geht immer, wo das Medium sie kann. Ein Image, das nicht passt, wird abgelehnt statt
+    abgeschnitten – und zwar samt Auffüllung (DVD+R rundet auf 16 Sektoren, CD auf mindestens 300).
+  - JNI `nativeImageProbe(fd, name)` und `nativeBurnImage(handle, fd, name, {write_kbps, simulate})`;
+    Rust besitzt den fd ab dem Aufruf und prüft die Datei vor dem Brand noch einmal.
+  - `BurnService`: Foreground-Service (Typ connectedDevice), Fortschritts-Benachrichtigung,
+    Wakelock (max. 3 h), protokolliert Bildschirm an/aus; am Ende eine Ergebnis-Benachrichtigung.
+    Verweigert Android den Vordergrund, läuft der Brand trotzdem weiter (Log-Zeile, Bildschirm an lassen).
+  - UI: neuer Tab **„Brennen“**: Image-Datei wählen (Datei, Größe, Dateisystem, Volume), Rohling
+    prüfen, Tempo, Schalter **Simulation** (Vorgabe an, wo möglich), roter Knopf „Brennen …“ nur mit
+    Bestätigungsdialog. Fortschritt und Bilanz in derselben Karte wie beim Probebrand.
+  - Host-Test: eine echte Datei (1000,5 Sektoren) durch den Brenner in den Simulator, Byte-Vergleich
+    samt genullter Auffüllung.
 - 7.6 Close-Kette + `burn/verify.rs` (Zurücklesen und vergleichen).
 
 **Testkarte Phase 7**
@@ -447,7 +464,8 @@ Ohne die kostet jeder Fehlversuch einen Rohling.
 | 1 | DVD-RW-Rohling einlegen, Laufwerk-Screen | Rohlingskarte: Profil, „leer“, Kapazität, Geschwindigkeiten, BUFE ja/nein | `Rohling: DVD-RW (sequentiell), leer, 2295104 Sektoren`, `Schreibgeschwindigkeiten: 1x 2x 4x`, `Buffer Underrun Protection: unterstützt` |
 | 2 | Fertige DVD einlegen (keinen Rohling) | „Kein beschreibbares Medium“, Brennen-Knopf grau | `Rohling: DVD-ROM → nicht beschreibbar` |
 | 3a | **CD-R** einlegen, „Rohling prüfen“, „Probebrand“ 50 MiB, langsamstes Tempo (7.4) ✅ 2026-09-23 | Läuft durch, Karte: „Probebrand durchgelaufen – der Rohling ist weiterhin leer.“ Danach „Rohling prüfen“: weiterhin leer | `Schreibtempo gesetzt: 10.0x (1764 kB/s)`, `Seite 05 nachher: …`, `Test-Write aktiv`, jede Sekunde `LBA …/25600`, `CLOSE TRACK … ok`, `BRENNBILANZ: erfolgreich` |
-| 3 | ISO wählen, **Simulation** starten (DVD-R) | Läuft komplett durch, Rohling danach noch leer | `Test-Write aktiv (es wird nicht wirklich geschrieben)`, jede Sekunde `LBA …, MiB/s …, Puffer …`, am Ende `Brennbilanz` |
+| 3 | Tab „Brennen“, ISO wählen, **Simulation** starten (7.5) | Läuft komplett durch, Rohling danach noch leer | `Brennquelle „…“ geprüft: ISO 9660 …`, `Brennplan: … SIMULATION`, `Test-Write aktiv`, jede Sekunde `LBA …`, am Ende `BRENNBILANZ` |
+| 3b | Beliebige Nicht-ISO-Datei wählen (7.5) | „Kein Disc-Image erkannt“, Simulationsschalter gesperrt an, kein roter Knopf | `Brennquelle „…“ geprüft: kein ISO 9660 und kein UDF erkannt` |
 | 4 | Simulation mit **1x** statt 2x | Rate ≈ 1,35 MiB/s, Puffer bleibt voll | `Schreibtempo gesetzt: 1x (1385 kB/s)` |
 | 5 | Echter Brand auf DVD-RW | Disc danach lesbar, Dateiliste stimmt | `CLOSE TRACK (Func 1) … ok nach … s`, `CLOSE SESSION (Func 2) … ok nach … s`, `Verifikation: 2295104 Sektoren, 0 Abweichungen` |
 | 6 | Während des Brennens **Kabel abziehen** | Sofortiger Abbruch mit Klartext, kein Nachzügler | `Riegel zu` genau einmal, `Brand abgebrochen bei LBA …`, `Stromverlauf vor dem Trennen` |

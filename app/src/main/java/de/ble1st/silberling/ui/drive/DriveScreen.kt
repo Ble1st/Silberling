@@ -388,7 +388,7 @@ private fun ResultCard(report: ActionReport) {
  * inspection is read-only, which is why this card can appear for a pressed DVD too.
  */
 @Composable
-private fun BlankCard(b: BlankInfo) {
+internal fun BlankCard(b: BlankInfo) {
     val color = if (b.burnable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

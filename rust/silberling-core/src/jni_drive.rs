@@ -23,7 +23,7 @@ use crate::jni_api::{guard, new_string_or_null, read_string};
 use crate::usb::bot::BotEndpoints;
 use crate::usb::usbdevfs::UsbDevFs;
 
-type UsbDrive = Drive<UsbDevFs>;
+pub(crate) type UsbDrive = Drive<UsbDevFs>;
 
 static DRIVES: Mutex<BTreeMap<i64, Arc<Mutex<UsbDrive>>>> = Mutex::new(BTreeMap::new());
 static NEXT_HANDLE: AtomicI64 = AtomicI64::new(1);

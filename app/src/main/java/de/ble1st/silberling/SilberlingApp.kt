@@ -1,6 +1,7 @@
 package de.ble1st.silberling
 
 import android.app.Application
+import de.ble1st.silberling.burn.BurnImage
 import de.ble1st.silberling.log.LifecycleLogger
 import de.ble1st.silberling.log.LogSystem
 import de.ble1st.silberling.log.MemoryReport
@@ -17,6 +18,7 @@ class SilberlingApp : Application() {
         if (NativeBridge.isLoaded) NativeBridge.nativeSetKeyCacheDir(java.io.File(filesDir, "css-keys").absolutePath)
         DriveManager.init(this)
         IsoManager.init(this)
+        BurnImage.init(this)
         PlaybackManager.init(this)
         MemoryReport.log(this, "Start")
         SLog.i(TAG, "Application.onCreate abgeschlossen")

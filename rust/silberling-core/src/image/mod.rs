@@ -6,6 +6,8 @@
 //! Burning takes what the user brings in – a file, later a folder – never the disc in the drive
 //! (`KONZEPT-BRENNEN.md` §1). Anyone adding such an impl is adding a copier; don't.
 
+pub mod file;
+
 use std::fmt;
 
 /// 2048 bytes: the only sector size we write (Mode 1 / DVD user data).

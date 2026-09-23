@@ -61,6 +61,15 @@ object NativeBridge {
      */
     @JvmStatic external fun nativeBurnTest(handle: Long, request: String): String?
 
+    /** Looks at an image file (size, ISO 9660/UDF). Takes ownership of [fd] and closes it. JSON envelope. */
+    @JvmStatic external fun nativeImageProbe(fd: Int, label: String): String?
+
+    /**
+     * Burns an image file, simulated or for real; blocks for the whole burn. Takes ownership of
+     * [fd]. [request] is `{"write_kbps":…,"simulate":…}`; the answer is like [nativeBurnTest].
+     */
+    @JvmStatic external fun nativeBurnImage(handle: Long, fd: Int, label: String, request: String): String?
+
     /** Latest progress of the running burn (JSON) or null. Safe from any thread, no drive lock. */
     @JvmStatic external fun nativeBurnProgress(): String?
 

@@ -103,11 +103,11 @@ mod tests {
         })
         .unwrap();
         // Other tests in this process print into the window too and can interleave inside a
-        // line, so the check is: the pipe never blocks, far more than fits into it arrives, and
-        // the last line is complete.
+        // line, and after it (libtest's "test … ok" before stdout is restored), so the check is:
+        // the pipe never blocks, far more than fits into it arrives, and the last line got through.
         let mine: Vec<&String> = lines.iter().filter(|l| l.starts_with("Zeile ")).collect();
         assert!(mine.len() > 4900, "nur {} eigene Zeilen", mine.len());
-        assert_eq!(lines.last().unwrap(), "Zeile 4999");
+        assert!(lines.iter().any(|l| l.contains("Zeile 4999")), "letzte Zeile fehlt: {:?}", lines.last());
         assert!(unsafe { libc::fcntl(libc::STDOUT_FILENO, libc::F_GETFD) } >= 0 && before >= 0);
     }
 }

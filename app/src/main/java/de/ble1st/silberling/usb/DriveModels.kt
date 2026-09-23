@@ -293,6 +293,8 @@ data class BlankInfo(
     val erasable: Boolean,
     val capacityBlocks: Long?,
     val nextWritable: Long?,
+    /** Sectors still free for a burn; null when the drive did not say (then the capacity counts). */
+    val freeBlocks: Long?,
     val speeds: List<WriteSpeed>,
     /** 1x in kB/s for this medium: 176.4 on a CD (raw frames, as drives count), 1385 on a DVD. */
     val oneXKbps: Double,
@@ -304,6 +306,7 @@ data class BlankInfo(
     val ms: Long,
 ) {
     val capacityMib: Long? get() = capacityBlocks?.let { it * 2048 / (1024 * 1024) }
+    val freeOrCapacityBlocks: Long? get() = freeBlocks ?: capacityBlocks
 
     companion object {
         fun from(o: JSONObject) = BlankInfo(
@@ -313,6 +316,7 @@ data class BlankInfo(
             erasable = o.optBoolean("erasable"),
             capacityBlocks = o.optLongOrNull("capacity_blocks"),
             nextWritable = o.optLongOrNull("next_writable"),
+            freeBlocks = o.optLongOrNull("free_blocks"),
             speeds = o.optJSONArray("speeds").let { a ->
                 if (a == null) emptyList() else (0 until a.length()).map { WriteSpeed.from(a.getJSONObject(it)) }
             },
@@ -426,8 +430,11 @@ data class BurnReport(
  */
 data class PowerCheck(val external: Boolean, val line: String)
 
-/** A test burn: what was asked for, how far it got, how it ended. */
+/** A burn (test pattern or ISO file, simulated or real): what was asked for, how far it got, how it ended. */
 data class BurnRun(
+    /** For the card and the notification, e.g. "Probebrand (Simulation), 50 MiB". */
+    val title: String,
+    val simulate: Boolean,
     val sizeMib: Int,
     val writeKbps: Long?,
     val progress: BurnProgress? = null,
@@ -436,3 +443,30 @@ data class BurnRun(
     val error: String? = null,
     val cancelRequested: Boolean = false,
 )
+
+/** What Rust found in an image file before burning (`image::file::ImageProbe`). */
+data class ImageProbe(
+    val label: String,
+    val bytes: Long,
+    val sectors: Long,
+    val iso9660: Boolean,
+    val udf: Boolean,
+    val volumeId: String?,
+    val filesystem: String,
+) {
+    /** Only a recognised image may be burned for real; anything may be simulated. */
+    val recognised: Boolean get() = iso9660 || udf
+    val mib: Double get() = bytes / 1048576.0
+
+    companion object {
+        fun from(o: JSONObject) = ImageProbe(
+            label = o.optString("label"),
+            bytes = o.optLong("bytes"),
+            sectors = o.optLong("sectors"),
+            iso9660 = o.optBoolean("iso9660"),
+            udf = o.optBoolean("udf"),
+            volumeId = o.optStringOrNull("volume_id"),
+            filesystem = o.optString("filesystem"),
+        )
+    }
+}

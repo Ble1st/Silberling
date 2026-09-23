@@ -86,20 +86,8 @@ fun TestBurnButton(b: BlankInfo, enabled: Boolean) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     sizes.forEach { mib -> FilterChip(selected = size == mib, onClick = { size = mib }, label = { Text("$mib MiB") }) }
                 }
-                Text("Schreibtempo", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    speeds.forEach { k ->
-                        FilterChip(selected = speed == k, onClick = { speed = k }, label = { Text("%.1fx".format(k / b.oneXKbps)) })
-                    }
-                    FilterChip(selected = speed == null, onClick = { speed = null }, label = { Text("Laufwerk wählt") })
-                }
-                speed?.let { k ->
-                    // The drive's kB/s count raw frames; on a CD only 2048 of every 2352 bytes are
-                    // our data (1x = 153.6 kB/s of user data against 176.4 raw).
-                    val userKbps = k / b.oneXKbps * (if (b.oneXKbps < 1000) 153.6 else b.oneXKbps)
-                    val seconds = (size * 1048576L / (userKbps * 1000)).toLong()
-                    Text("Dauer beim Schreiben ≈ ${seconds / 60} min ${seconds % 60} s (+ Abschließen)", style = MaterialTheme.typography.bodySmall)
-                }
+                SpeedChooser(b, speed) { speed = it }
+                speed?.let { Text(durationEstimate(b, it, size.toLong()), style = MaterialTheme.typography.bodySmall) }
                 Text(
                     "Das Laufwerk sollte am Netzteil des Hubs hängen. Der Bildschirm bleibt während des Probebrands an.",
                     style = MaterialTheme.typography.bodySmall,
@@ -118,13 +106,43 @@ fun TestBurnButton(b: BlankInfo, enabled: Boolean) {
     )
 }
 
-/** Progress while the test burn runs, the "Brennbilanz" afterwards. */
+/** The drive's write speeds as chips, plus "Laufwerk wählt" (null). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SpeedChooser(b: BlankInfo, speed: Long?, onChange: (Long?) -> Unit) {
+    Text("Schreibtempo", style = MaterialTheme.typography.labelLarge)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        b.speeds.map { it.kbps }.distinct().sorted().forEach { k ->
+            FilterChip(selected = speed == k, onClick = { onChange(k) }, label = { Text("%.1fx".format(k / b.oneXKbps)) })
+        }
+        FilterChip(selected = speed == null, onClick = { onChange(null) }, label = { Text("Laufwerk wählt") })
+    }
+}
+
+/**
+ * How long writing [mib] takes at [kbps]. The drive's kB/s count raw frames; on a CD only 2048
+ * of every 2352 bytes are our data (1x = 153.6 kB/s of user data against 176.4 raw).
+ */
+fun durationEstimate(b: BlankInfo, kbps: Long, mib: Long): String {
+    val userKbps = kbps / b.oneXKbps * (if (b.oneXKbps < 1000) 153.6 else b.oneXKbps)
+    val seconds = (mib * 1048576L / (userKbps * 1000)).toLong()
+    return "Dauer beim Schreiben ≈ ${seconds / 60} min ${seconds % 60} s (+ Abschließen)"
+}
+
+/** Progress while a burn runs, the "Brennbilanz" afterwards. */
 @Composable
 fun BurnCard(run: BurnRun, running: Boolean) {
     if (running) KeepScreenOn()
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Probebrand (Simulation), ${run.sizeMib} MiB", style = MaterialTheme.typography.titleSmall)
+            Text(run.title, style = MaterialTheme.typography.titleSmall)
+            if (running && !run.simulate) {
+                Text(
+                    "Echter Brand: Laufwerk nicht bewegen, Kabel nicht anfassen. Ein Abbruch macht einen einmal beschreibbaren Rohling unbrauchbar.",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             run.power?.let { p ->
                 if (!p.external) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -141,7 +159,7 @@ fun BurnCard(run: BurnRun, running: Boolean) {
             val report = run.report
             val p = run.progress
             when {
-                report != null -> ReportView(report)
+                report != null -> ReportView(report, run.simulate)
                 run.error != null -> Text(run.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 p == null -> {
                     Text("Rohling wird geprüft, Schreibparameter werden gesetzt …", style = MaterialTheme.typography.bodySmall)
@@ -174,20 +192,25 @@ fun BurnCard(run: BurnRun, running: Boolean) {
 }
 
 @Composable
-private fun ReportView(r: de.ble1st.silberling.usb.BurnReport) {
+private fun ReportView(r: de.ble1st.silberling.usb.BurnReport, simulate: Boolean) {
     val ok = !r.failed
     val color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(if (ok) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline, contentDescription = null, tint = color)
         Spacer(Modifier.width(8.dp))
         Text(
-            if (ok) "Probebrand durchgelaufen – der Rohling ist weiterhin leer." else (r.error ?: "Probebrand fehlgeschlagen"),
+            when {
+                ok && simulate -> "Simulation durchgelaufen – der Rohling ist weiterhin leer."
+                ok -> "Gebrannt und abgeschlossen. (Prüfen der Disc folgt in Schritt 7.6.)"
+                else -> r.error ?: "Brand fehlgeschlagen"
+            },
             color = color,
             style = MaterialTheme.typography.bodyMedium,
         )
     }
     val rows = buildList {
         add("Medium" to r.profile)
+        add("Quelle" to r.image)
         add("Sektoren" to "${r.writtenSectors} von ${r.writeSectors}")
         add("Dauer" to "%.1f s, davon Schreiben %.1f s".format(r.durationMs / 1000.0, r.writeMs / 1000.0))
         add("Rate" to "Mittel %.2f MiB/s".format(r.meanKbps * 1000 / 1048576.0) + (r.minKbps?.let { ", Minimum %.2f MiB/s".format(it * 1000 / 1048576.0) } ?: ""))

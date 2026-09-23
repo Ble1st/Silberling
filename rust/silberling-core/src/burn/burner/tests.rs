@@ -333,3 +333,29 @@ fn the_read_ahead_queue_is_bounded_and_the_stats_are_filled() {
     assert_eq!(report.buffer_min_percent, Some(75), "2 MiB buffer, 512 KiB free");
     assert!(report.steps.iter().any(|s| s.what.starts_with("CLOSE SESSION")));
 }
+
+#[test]
+fn an_iso_file_lands_on_the_disc_byte_for_byte() {
+    use crate::image::file::FileImage;
+    use std::io::Write;
+    // 1000 sectors and a half: the last sector is zero-filled, DVD+R pads to the next chunk.
+    let mut content: Vec<u8> = (0..1000 * SECTOR + 1024).map(|i| (i.wrapping_mul(7) ^ (i >> 11)) as u8).collect();
+    content[16 * SECTOR] = 1;
+    content[16 * SECTOR + 1..16 * SECTOR + 6].copy_from_slice(b"CD001");
+    let path = std::env::temp_dir().join(format!("silberling-{}-burn.iso", std::process::id()));
+    std::fs::File::create(&path).unwrap().write_all(&content).unwrap();
+    let mut image = FileImage::open(&path).unwrap();
+    assert!(image.probe().iso9660);
+
+    let mut sim = SimWriter::new(SimConfig::blank(Profile::DvdPlusR, 100_000));
+    let mut cb = |_: &BurnProgress| {};
+    let report = Burner::burn(&mut sim, Profile::DvdPlusR, &mut image, fast(Profile::DvdPlusR), &mut cb, &AtomicBool::new(false)).unwrap();
+    std::fs::remove_file(&path).ok();
+
+    assert_eq!(report.layout.image_sectors, 1001);
+    let written = report.layout.write_sectors as usize;
+    assert!(written >= 1001 && written.is_multiple_of(16), "{written}");
+    let disc = &sim.disc()[..written * SECTOR];
+    assert_eq!(disc[..content.len()], content[..], "file content on disc");
+    assert!(disc[content.len()..].iter().all(|&b| b == 0), "tail of the last sector and padding are zero");
+}

@@ -24,14 +24,15 @@
 //!   host tests – same pattern as `css::CssDevice` / `css::sim::SimDrive`.
 //!
 //! Status: 7.0 (recipes), 7.1 (CDBs and parsers), 7.2 (`drive::medium`) and 7.3 (this engine,
-//! host-tested against the simulator) are done; 7.4 wires a simulated test burn
-//! ([`test_burn`]) into the app.
+//! host-tested against the simulator) are done; 7.4 wires a simulated test burn into the app,
+//! 7.5 burns ISO files ([`crate::image::file::FileImage`]). [`plan`] checks either request
+//! against a fresh media report.
 
 mod burner;
 pub mod error;
+pub mod plan;
 pub mod recipe;
 pub mod sim;
-pub mod test_burn;
 
 pub use burner::{BurnFailure, BurnOptions, BurnPhase, BurnProgress, BurnReport, Burner};
 pub use error::WriteError;
