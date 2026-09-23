@@ -60,6 +60,8 @@ sealed interface DriveState {
         /** Phase 7.2: verdict on a blank, asked for by hand. Read-only, writes nothing. */
         val blank: BlankInfo? = null,
         val blankError: String? = null,
+        /** Phase 7.4: the simulated test burn, running or finished. */
+        val burn: BurnRun? = null,
     ) : DriveState
 }
 
@@ -80,6 +82,11 @@ object DriveManager {
      * drew ≈1.8 A and dropped off the bus mid-analysis, see logs/device-20260922b).
      */
     private const val READ_KBPS = 4 * 1385
+
+    /** `busy` label while burning; also what PowerWatch stamps onto its samples. */
+    const val BURN_BUSY = "Probebrand"
+    private const val BURN_POLL_MS = 500L
+    private const val POWER_RECHECK_MS = 5_000L
 
     private lateinit var app: Application
     private var usbManager: UsbManager? = null
@@ -315,6 +322,79 @@ object DriveManager {
     }
 
     fun dismissBlank() = updateConnected { it.copy(blank = null, blankError = null) }
+
+    /**
+     * Phase 7.4: simulated burn ("Probebrand") of a test pattern onto the blank in the tray. The
+     * laser stays off and the blank stays blank; Rust refuses anything but a simulation here.
+     *
+     * The native call blocks for the whole burn on [nativeDispatcher]. Progress comes from a
+     * second coroutine that polls `nativeBurnProgress` – which takes no drive lock – twice a
+     * second. Power is checked at the start and again after [POWER_RECHECK_MS] of real work,
+     * when the drive draws what it draws while burning.
+     */
+    fun startTestBurn(sizeMib: Int, writeKbps: Long?) {
+        val s = session ?: return
+        val current = _state.value as? DriveState.Connected ?: return
+        if (current.busy != null) {
+            SLog.w(TAG, "Probebrand ignoriert: beschäftigt mit ${current.busy}")
+            return
+        }
+        val sectors = sizeMib.toLong() * 1024 * 1024 / 2048
+        SLog.i(TAG, "UI: Probebrand $sizeMib MiB ($sectors Sektoren), Tempo ${writeKbps?.let { "$it kB/s" } ?: "Laufwerkswahl"}")
+        val power = PowerWatch.checkExternalSupply(app, "vor dem Probebrand")
+        updateConnected { it.copy(busy = BURN_BUSY, burn = BurnRun(sizeMib, writeKbps, power = power)) }
+        val request = JSONObject().apply {
+            put("sectors", sectors)
+            put("write_kbps", writeKbps ?: JSONObject.NULL)
+            put("simulate", true)
+        }.toString()
+        val started = SystemClock.elapsedRealtime()
+        val poller = scope.launch(Dispatchers.Default) {
+            var rechecked = false
+            while (isActive) {
+                delay(BURN_POLL_MS)
+                val p = NativeBridge.nativeBurnProgress()?.let { runCatching { BurnProgress.from(JSONObject(it)) }.getOrNull() } ?: continue
+                var check: PowerCheck? = null
+                if (!rechecked && p.phase == "Write" && SystemClock.elapsedRealtime() - started > POWER_RECHECK_MS) {
+                    rechecked = true
+                    check = PowerWatch.checkExternalSupply(app, "während des Schreibens")
+                }
+                withContext(Dispatchers.Main) {
+                    updateConnected { c -> c.copy(burn = c.burn?.let { b -> b.copy(progress = p, power = check ?: b.power) }) }
+                }
+            }
+        }
+        scope.launch {
+            val result = withContext(nativeDispatcher) {
+                parseEnvelope(NativeBridge.nativeBurnTest(s.handle, request)) { BurnReport.from(it as JSONObject) }
+            }
+            poller.cancel()
+            if (session !== s) return@launch
+            when (result) {
+                is NativeResult.Ok -> {
+                    val r = result.value
+                    SLog.i(TAG, "Probebrand ${if (r.failed) "fehlgeschlagen: ${r.error}" else "fertig"} – ${r.writtenSectors}/${r.writeSectors} Sektoren, ${r.meanKbps} kB/s im Mittel, ${r.durationMs} ms")
+                    updateConnected { it.copy(busy = null, burn = it.burn?.copy(report = r)) }
+                }
+                is NativeResult.Err -> if (result.disconnected) {
+                    handleDisconnect(s)
+                } else {
+                    SLog.w(TAG, "Probebrand nicht gestartet/abgebrochen: ${result.message}")
+                    updateConnected { it.copy(busy = null, burn = it.burn?.copy(error = result.message)) }
+                }
+            }
+        }
+    }
+
+    fun cancelBurn() {
+        val current = _state.value as? DriveState.Connected ?: return
+        if (current.busy != BURN_BUSY) return
+        SLog.w(TAG, "UI: Probebrand abbrechen")
+        NativeBridge.nativeBurnCancel()
+        updateConnected { it.copy(burn = it.burn?.copy(cancelRequested = true)) }
+    }
+
+    fun dismissBurn() = updateConnected { if (it.busy == BURN_BUSY) it else it.copy(burn = null) }
 
     fun listDisc() {
         val s = session ?: return

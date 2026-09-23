@@ -181,15 +181,23 @@ die UI durch.
 
 | Profil | Vorbereitung | Schreiben | Abschluss | Simulation? |
 |---|---|---|---|---|
-| **DVD-R** (0x11), **DVD-RW seq** (0x14) | MODE SENSE(10) Seite 05 (Seitenlänge lernen) → MODE SELECT(10): Write Type 2 (DAO), Track Mode 5, Data Block Type 8, BUFE → READ TRACK INFORMATION (NWA) → **RESERVE TRACK** über die aufgerundete Tracklänge | WRITE(10) ab NWA, lückenlos | SYNCHRONIZE CACHE → **CLOSE SESSION** (Func 0b010). **Kein CLOSE TRACK** – das gibt es nur beim inkrementellen Schreiben | **ja** (Test-Write-Bit, Page 05 Byte 2 Bit 4) |
+| **DVD-R** (0x11), **DVD-RW seq** (0x14) | MODE SENSE(10) Seite 05 (Seitenlänge lernen) → MODE SELECT(10): Write Type 2 (DAO), Track Mode 5, Data Block Type 8, BUFE → READ TRACK INFORMATION (NWA) → **RESERVE TRACK** über die **exakte** Tracklänge | WRITE(10) ab NWA, lückenlos, der letzte WRITE darf kürzer sein | SYNCHRONIZE CACHE → **CLOSE SESSION** (Func 0b010). **Kein CLOSE TRACK** – das gibt es nur beim inkrementellen Schreiben | **ja** (Test-Write-Bit, Page 05 Byte 2 Bit 4) |
 | **DVD-RW Restricted Overwrite** (0x13) | FORMAT UNIT „quick grow“ bis zur Schreibposition. **Keine** Mode Page 05 (MMC-5 7.5.2 verbietet sie hier; libburn baut sie, sendet sie aber nicht) | WRITE(10) frei adressierbar | nur SYNCHRONIZE CACHE | ja, aber unnötig – der Rohling ist wiederbeschreibbar |
-| **DVD+R** (0x1B) | **Gar keine Mode Page 05** – die Plus-Formate benutzen sie nicht. Nur READ TRACK INFORMATION → RESERVE TRACK | WRITE(10) in 16-Sektor-Vielfachen | SYNCHRONIZE CACHE → CLOSE TRACK (Func 0b001) → Finalisieren (Func 0b101, „minimal radius“). Track und Session gehören zusammen: jede Session ist hier ein logischer Track | **nein** – +R hat keinen Simulationsmodus |
-| **DVD+RW** (0x1A) | FORMAT UNIT (Background Format, `IMMED`) beim **ersten** Gebrauch, danach nie wieder | WRITE(10) frei adressierbar | nur SYNCHRONIZE CACHE | **nein** |
-| **CD-R** (0x09), **CD-RW** (0x0A) | MODE SELECT(10) Seite 05: Write Type 1 (TAO), Track Mode 4 (Daten), Data Block Type 8, BUFE → READ TRACK INFORMATION (Track 0xFF). CD-RW vorher ggf. BLANK | WRITE(10) ab NWA | SYNCHRONIZE CACHE → CLOSE TRACK (Func 0b001, **Track 0xFF** = der unfertige Track) → CLOSE SESSION (Func 0b010) | **ja** |
+| **DVD+R** (0x1B) | **Gar keine Mode Page 05** – die Plus-Formate benutzen sie nicht. Nur READ TRACK INFORMATION → RESERVE TRACK über die auf 64 KiB **aufgerundete** Länge | WRITE(10), letzter Chunk mit Nullen aufgefüllt | SYNCHRONIZE CACHE → CLOSE TRACK (Func 0b001) → Finalisieren (Func 0b101, „minimal radius“). Track und Session gehören zusammen: jede Session ist hier ein logischer Track | **nein** – +R hat keinen Simulationsmodus |
+| **DVD+RW** (0x1A) | FORMAT UNIT (Background Format, `IMMED`) nur wenn DISC INFORMATION Byte 7 „nie/teilweise formatiert“ meldet | WRITE(10) frei adressierbar, kein Auffüllen | SYNCHRONIZE CACHE, und **nur wenn formatiert wurde** CLOSE SESSION (beendet die Hintergrundformatierung sauber) | **nein** |
+| **CD-R** (0x09), **CD-RW** (0x0A) | MODE SELECT(10) Seite 05: Write Type 1 (TAO), Track Mode 4 (Daten), Data Block Type 8, BUFE → READ TRACK INFORMATION (Track 0xFF). CD-RW vorher ggf. BLANK | WRITE(10) ab NWA, **mindestens 300 Sektoren** (4 s; kürzere Tracks mit Nullen aufgefüllt) | SYNCHRONIZE CACHE → CLOSE TRACK (Func 0b001, **Track 0xFF** = der unfertige Track) → CLOSE SESSION (Func 0b010) | **ja** |
 
 Die offene Frage aus dem Erstentwurf („RESERVE TRACK bei DAO ja oder nein?“) ist damit beantwortet:
-**ja**, und zwar mit der auf die Chunk-Größe aufgerundeten Tracklänge, nach dem Setzen der
-Schreibparameter und nach dem Lesen der NWA (`write.c: burn_disc_open_track_dvd_minus_r`).
+**ja**, nach dem Setzen der Schreibparameter und nach dem Lesen der NWA
+(`write.c: burn_disc_open_track_dvd_minus_r`).
+
+**Korrigiert in 7.3:** Die Reservierung ist bei DVD-R/-RW DAO die **exakte** Tracklänge, nicht die
+aufgerundete, wie es hier zuerst stand. libburn rundet nur, wo es den letzten Chunk mit Nullen
+auffüllt (`obs_pad`, gesetzt in `write.c: burn_dvd_write_sync`): DVD+R, DVD-R inkrementell und
+DVD-RW Restricted Overwrite ja, DVD-R/-RW DAO, DVD+RW und CD nein. Das steht jetzt als
+`recipe::pads_last_chunk`/`track_layout` im Code, und der Simulator lässt einen kürzeren letzten
+WRITE nur genau am Ende einer Reservierung durch – ein Test prüft damit, dass exakt reserviert
+wurde.
 
 **Reihenfolge der Umsetzung:** DVD-RW zuerst (wiederbeschreibbar = Testrohling), dann DVD-R
 (das, was du real brennen willst), +R/+RW danach, falls das Laufwerk sie besser mag.
@@ -263,7 +271,8 @@ rust/silberling-core/src/
   burn/mod.rs            Burner: Ablaufsteuerung, Fortschritt, Abbruch, Bilanz
   burn/recipe.rs         die vier Profil-Rezepte aus 4.4
   burn/verify.rs         Zurücklesen + Vergleich (nutzt SectorSource + BadSectors)
-  burn/sim.rs            SimWriter: nimmt Schreibkommandos an, legt sie in einer Datei ab
+  burn/sim.rs            SimWriter: spielt Laufwerk + Rohling, hält die Regeln eines echten
+                           Laufwerks ein (NWA, Reservierung, Seite 05), Fehler injizierbar
   image/mod.rs           Trait ImageSource
   image/file.rs          fertige ISO über SAF-fd
   image/udf.rs           Layout-Plan + Sektorgenerator (baut auf udf::writer auf)
@@ -296,8 +305,8 @@ app/src/main/java/de/ble1st/silberling/
 | 0x54 | SEND OPC INFORMATION | Leistungskalibrierung anstoßen (nicht alle Laufwerke wollen es) | `mmc.c: mmc_perform_opc` |
 | 0xBB / 0xB6 | SET CD SPEED / SET STREAMING | Schreibtempo – **vorhanden**, nur zweites Feld nutzen | `drive/speed.rs` |
 
-**Nicht gebraucht:** alles CD-Spezifische (CUE Sheet 0x5D, TAO, RAW-Modi, Subchannel). Wir brennen
-DVD, eine Session, ein Track.
+**Nicht gebraucht:** CUE Sheet 0x5D, RAW-Modi, Subchannel. Wir brennen eine Session mit einem
+Datentrack – auf CD per TAO (Write Type 1), seit CD-R/CD-RW gleichberechtigt sind.
 
 ---
 
@@ -369,7 +378,8 @@ Ohne die kostet jeder Fehlversuch einen Rohling.
   **IMMED-Bitposition jedes einzelnen Kommandos** festnagelt – die sitzt nämlich überall woanders
   (Bit 1 / Bit 0 / Bit 4 / in der Parameterliste), und ein falsch gesetztes IMMED ist genau der
   blockierende Bulk-Transfer, den Phase 6 nicht mehr sehen will.
-- 7.2 **✅ umgesetzt 2026-09-22, Host-Tests grün, am Gerät noch nicht getestet.**
+- 7.2 **✅ erledigt 2026-09-22, am Gerät getestet:** CD-R als „bereit zum Brennen“ erkannt,
+  Simulation möglich.
   `drive/medium.rs` → `BlankInfo`: Profil, Schreib-Features des Laufwerks (BUF/TestWrite aus
   Feature 0x002F – das Laufwerk sagt es selbst, statt dass wir es aus dem Medium raten),
   Disc-Zustand, Schreibposition (NWA), Kapazität, Schreibgeschwindigkeiten, Länge der
@@ -379,8 +389,44 @@ Ohne die kostet jeder Fehlversuch einen Rohling.
   **Sieben Kommandos, alle nur lesend** – ein Test hält das fest, indem er nach dem Durchlauf
   jedes gesendete Opcode prüft: taucht WRITE/MODE SELECT/FORMAT/BLANK/RESERVE/CLOSE auf, schlägt
   er fehl. Der Knopf ist damit auch mit einer gekauften DVD im Laufwerk gefahrlos.
-- 7.3 `drive/write.rs` + `burn::Burner` + `SimWriter`, Host-Tests.
-- 7.4 Mode Page 05 setzen, Geschwindigkeit wählen, Test-Write.
+- 7.3 **✅ umgesetzt 2026-09-23, Host-Tests grün, noch nicht aus der App erreichbar.**
+  - `burn::BurnDevice` – die Kommandos eines Brands, roh (Bytes rein/raus), damit Laufwerk und
+    Simulator durch denselben Parser laufen. `drive/write.rs` implementiert es für `Drive`:
+    ein SCSI-Kommando je Methode, **ohne Wiederholung** (ein fehlgeschlagener WRITE hat seine
+    Position verbraucht), SYNCHRONIZE CACHE/CLOSE/FORMAT immer mit IMMED.
+  - `burn::Burner` führt das Rezept aus: DISC INFORMATION → (Formatieren) → Seite 05
+    MODE SENSE/SELECT/SENSE → NWA → RESERVE → WRITE-Schleife mit **Vorauslese-Thread** (8 MiB
+    Warteschlange) → SYNCHRONIZE CACHE → Close-Kette. Nach jedem IMMED-Kommando TEST UNIT READY
+    wie `spc_wait_unit_attention` (2/04/xx weiter, Fortschritt aus den Sense-Daten, 04/00 nach
+    11 Abfragen als fertig, 6/28 weiter, alles andere Fehler). Jede Sekunde eine Brennzeile,
+    am Ende immer eine **Brennbilanz**, auch bei Fehler oder Abbruch.
+  - **Simulationsschutz:** nach MODE SELECT wird Seite 05 zurückgelesen. Hat das Laufwerk das
+    Test-Write-Bit nicht übernommen, bricht der Brand **vor dem ersten WRITE** ab
+    (`simulation_abgelehnt`). Umgekehrt ebenso (Simulation statt echt).
+  - Abbruch: SYNCHRONIZE CACHE, aber kein Close. Schreibfehler/Trennung: sofort Schluss, kein
+    weiteres Kommando.
+  - `WriteError` mit den Klartexten aus §7, `image::ImageSource` + `PatternImage`,
+    `Sense::progress` (Fortschrittsanzeige aus SKS-Bytes, festes und Deskriptor-Format).
+  - Nebenbei korrigiert: DAO-Reservierung exakt (s. 4.4), CD-Mindestlänge 300 Sektoren,
+    DVD+RW schließt die Session nach einer Formatierung, FORMAT-UNIT-Parameterliste ohne FOV
+    (wie libburn).
+  - 50 Host-Tests unter `burn::`, u. a. je Profil ein kompletter Brand in den Simulator mit
+    Byte-Vergleich, und ein Laufwerk, das Test-Write verschluckt.
+- 7.4 **✅ umgesetzt 2026-09-23, Host-Tests grün, am Gerät noch nicht getestet.** Probebrand
+  (Simulation) aus der App:
+  - Schreibtempo wie libburns `mmc_set_speed`: DVD per SET STREAMING (Lese- und Schreibrate
+    getrennt, End-LBA aus dem Geschwindigkeits-Deskriptor des Laufwerks), CD per SET CD SPEED,
+    auch als Rückfall. Ablehnung ist kein Fehler, nur eine Warnung im Log.
+  - `burn::test_burn::plan` prüft die Anfrage gegen einen **frischen** Medienbericht
+    (`inspect_medium` direkt vor dem Brand) und **lehnt alles außer Simulation ab** – ein
+    Testmuster echt zu brennen, wäre nur ein verschwendeter Rohling.
+  - JNI `nativeBurnTest` (blockiert auf dem Laufwerks-Dispatcher), `nativeBurnProgress` und
+    `nativeBurnCancel` (ohne Laufwerkssperre, von einem zweiten Thread).
+  - UI: Knopf **„Probebrand (Simulation) …"** unter der Rohlingskarte, Dialog mit Größe
+    (50/200/650 MiB) und Tempo (Vorgabe: das langsamste angebotene), Fortschrittskarte mit
+    Abbrechen, danach die Brennbilanz. Stromprüfung nach 4.5 vor dem Start und nach 5 s
+    Schreiben (Warnkasten, kein Verbot). Bildschirm bleibt an, solange die Karte sichtbar ist –
+    Foreground-Service für den echten Brand folgt mit 7.5.
 - 7.5 `image::FileImage` (ISO über SAF) + `BurnScreen` mit Fortschritt.
 - 7.6 Close-Kette + `burn/verify.rs` (Zurücklesen und vergleichen).
 
@@ -390,6 +436,7 @@ Ohne die kostet jeder Fehlversuch einen Rohling.
 |---|---|---|---|
 | 1 | DVD-RW-Rohling einlegen, Laufwerk-Screen | Rohlingskarte: Profil, „leer“, Kapazität, Geschwindigkeiten, BUFE ja/nein | `Rohling: DVD-RW (sequentiell), leer, 2295104 Sektoren`, `Schreibgeschwindigkeiten: 1x 2x 4x`, `Buffer Underrun Protection: unterstützt` |
 | 2 | Fertige DVD einlegen (keinen Rohling) | „Kein beschreibbares Medium“, Brennen-Knopf grau | `Rohling: DVD-ROM → nicht beschreibbar` |
+| 3a | **CD-R** einlegen, „Rohling prüfen“, „Probebrand“ 50 MiB, langsamstes Tempo (7.4) | Läuft durch, Karte: „Probebrand durchgelaufen – der Rohling ist weiterhin leer.“ Danach „Rohling prüfen“: weiterhin leer | `Schreibtempo gesetzt: 11.8x (1764 kB/s)`, `Seite 05 nachher: …`, `Test-Write aktiv`, jede Sekunde `LBA …/25600`, `CLOSE TRACK … ok`, `BRENNBILANZ: erfolgreich` |
 | 3 | ISO wählen, **Simulation** starten (DVD-R) | Läuft komplett durch, Rohling danach noch leer | `Test-Write aktiv (es wird nicht wirklich geschrieben)`, jede Sekunde `LBA …, MiB/s …, Puffer …`, am Ende `Brennbilanz` |
 | 4 | Simulation mit **1x** statt 2x | Rate ≈ 1,35 MiB/s, Puffer bleibt voll | `Schreibtempo gesetzt: 1x (1385 kB/s)` |
 | 5 | Echter Brand auf DVD-RW | Disc danach lesbar, Dateiliste stimmt | `CLOSE TRACK (Func 1) … ok nach … s`, `CLOSE SESSION (Func 2) … ok nach … s`, `Verifikation: 2295104 Sektoren, 0 Abweichungen` |

@@ -13,6 +13,10 @@ pub struct Sense {
     pub ascq: u8,
     /// Fixed format INFORMATION field when VALID is set (e.g. the failing LBA).
     pub information: Option<u32>,
+    /// Progress indication of a long-running command, 0..=65535 for 0..100 % (SPC-4 4.5.2.4.4).
+    /// Only there with sense key NO SENSE or NOT READY and SKSV set – which is what a drive
+    /// finalizing or formatting in the background answers to TEST UNIT READY.
+    pub progress: Option<u16>,
     pub raw: String,
 }
 
@@ -26,12 +30,19 @@ impl Sense {
                     return None;
                 }
                 let valid = data[0] & 0x80 != 0;
+                let key = data[2] & 0x0F;
+                // Sense-key specific bytes 15–17; bit 7 of byte 15 is SKSV ("these are valid").
+                let progress = match data.get(15..18) {
+                    Some(&[sks, hi, lo]) if sks & 0x80 != 0 && matches!(key, 0x0 | 0x2) => Some(u16::from_be_bytes([hi, lo])),
+                    _ => None,
+                };
                 Some(Sense {
                     response_code,
-                    key: data[2] & 0x0F,
+                    key,
                     asc: data[12],
                     ascq: data[13],
                     information: valid.then(|| u32::from_be_bytes([data[3], data[4], data[5], data[6]])),
+                    progress,
                     raw,
                 })
             }
@@ -39,7 +50,19 @@ impl Sense {
                 if data.len() < 4 {
                     return None;
                 }
-                Some(Sense { response_code, key: data[1] & 0x0F, asc: data[2], ascq: data[3], information: None, raw })
+                let key = data[1] & 0x0F;
+                // Descriptors start at byte 8; type 0x02 is the sense-key specific one, laid out
+                // like the fixed-format bytes 15–17 at its offsets 4–6.
+                let mut progress = None;
+                let mut rest = data.get(8..).unwrap_or_default();
+                while let [kind, len, ..] = *rest {
+                    let end = (2 + len as usize).min(rest.len());
+                    if kind == 0x02 && end >= 7 && rest[4] & 0x80 != 0 && matches!(key, 0x0 | 0x2) {
+                        progress = Some(u16::from_be_bytes([rest[5], rest[6]]));
+                    }
+                    rest = &rest[end..];
+                }
+                Some(Sense { response_code, key, asc: data[2], ascq: data[3], information: None, progress, raw })
             }
             _ => None,
         }
@@ -56,7 +79,13 @@ impl Sense {
     /// Log form: `2/3A/02 NOT READY: MEDIUM NOT PRESENT - TRAY OPEN`.
     pub fn describe(&self) -> String {
         let info = self.information.map(|i| format!(" (INFORMATION={i})")).unwrap_or_default();
-        format!("{:X}/{:02X}/{:02X} {}: {}{info}", self.key, self.asc, self.ascq, self.key_name(), self.asc_text())
+        let progress = self.progress_percent().map(|p| format!(" [Fortschritt {p:.1} %]")).unwrap_or_default();
+        format!("{:X}/{:02X}/{:02X} {}: {}{info}{progress}", self.key, self.asc, self.ascq, self.key_name(), self.asc_text())
+    }
+
+    /// [`Sense::progress`] as a percentage.
+    pub fn progress_percent(&self) -> Option<f32> {
+        self.progress.map(|p| f32::from(p) * 100.0 / 65536.0)
     }
 
     /// Short German text for the UI.
@@ -287,6 +316,38 @@ mod tests {
         let desc = Sense::parse(&[0x72, 0x06, 0x28, 0x00, 0, 0, 0, 0]).unwrap();
         assert!(desc.is_unit_attention());
         assert_eq!(desc.asc_text(), "NOT READY TO READY CHANGE, MEDIUM MAY HAVE CHANGED");
+    }
+
+    #[test]
+    fn progress_from_fixed_and_descriptor_format() {
+        // What a drive finalizing a disc answers to TEST UNIT READY: 2/04/07 with SKSV and 50 %.
+        let mut data = [0u8; 18];
+        data[0] = 0x70;
+        data[2] = 0x02;
+        data[12] = 0x04;
+        data[13] = 0x07;
+        data[15] = 0x80;
+        data[16..18].copy_from_slice(&0x8000u16.to_be_bytes());
+        let s = Sense::parse(&data).unwrap();
+        assert_eq!(s.progress, Some(0x8000));
+        assert_eq!(s.progress_percent(), Some(50.0));
+        assert!(s.describe().ends_with("[Fortschritt 50.0 %]"), "{}", s.describe());
+
+        // Without SKSV the bytes mean nothing.
+        data[15] = 0;
+        assert_eq!(Sense::parse(&data).unwrap().progress, None);
+        // And with a medium error the same bytes are something else entirely (retry count).
+        data[15] = 0x80;
+        data[2] = 0x03;
+        assert_eq!(Sense::parse(&data).unwrap().progress, None);
+        // A short sense (14 bytes) has no SKS at all.
+        assert_eq!(Sense::parse(&data[..14]).unwrap().progress, None);
+
+        // Descriptor format: an information descriptor first, then the sense-key specific one.
+        let desc = [0x72, 0x02, 0x04, 0x04, 0, 0, 0, 20, 0x00, 0x0A, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02, 0x06, 0, 0, 0x80, 0x40, 0x00, 0];
+        let s = Sense::parse(&desc).unwrap();
+        assert_eq!(s.progress, Some(0x4000));
+        assert_eq!(s.progress_percent(), Some(25.0));
     }
 
     #[test]

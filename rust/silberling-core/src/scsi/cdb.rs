@@ -166,14 +166,20 @@ pub fn set_streaming(len: u16) -> [u8; 12] {
 /// Performance descriptor for SET STREAMING: read `kbps` kB per second over `start..=end`.
 /// `restore_defaults` sets RDD, which makes the drive drop all streaming settings.
 pub fn performance_descriptor(start: u32, end: u32, kbps: u32, restore_defaults: bool) -> [u8; 28] {
+    performance_descriptor_rw(start, end, kbps, kbps, restore_defaults)
+}
+
+/// Performance descriptor with separate read and write rates, as libburn's `mmc_set_streaming`
+/// builds it for burning: read size/time and write size/time, each over a base of 1000 ms.
+pub fn performance_descriptor_rw(start: u32, end: u32, read_kbps: u32, write_kbps: u32, restore_defaults: bool) -> [u8; 28] {
     let mut d = [0u8; 28];
     d[0] = if restore_defaults { 0x04 } else { 0 };
     d[4..8].copy_from_slice(&start.to_be_bytes());
     d[8..12].copy_from_slice(&end.to_be_bytes());
-    d[12..16].copy_from_slice(&kbps.to_be_bytes()); // read size (kB) …
+    d[12..16].copy_from_slice(&read_kbps.to_be_bytes()); // read size (kB) …
     d[16..20].copy_from_slice(&1000u32.to_be_bytes()); // … per 1000 ms
-    d[20..24].copy_from_slice(&kbps.to_be_bytes());
-    d[24..28].copy_from_slice(&1000u32.to_be_bytes());
+    d[20..24].copy_from_slice(&write_kbps.to_be_bytes()); // write size (kB) …
+    d[24..28].copy_from_slice(&1000u32.to_be_bytes()); // … per 1000 ms
     d
 }
 
@@ -257,8 +263,10 @@ pub fn format_unit(disable_certification: bool) -> [u8; 6] {
 /// to restart a DVD+RW background format.
 pub fn format_parameter_list(format_type: u8, blocks: u32, type_param: [u8; 3], immed: bool, disable_certification: bool) -> [u8; 12] {
     let mut d = [0u8; 12];
-    // FOV = the flag vector below is valid; IMMED lives here, not in the CDB.
-    d[1] = 0x80 | ((immed as u8) << 1) | ((disable_certification as u8) << 5);
+    // IMMED lives here, not in the CDB. FOV ("the flag vector is valid") only goes with DCRT: for
+    // the DVD+RW background format and the DVD-RW quick grow libburn sends a bare 0x02, and a
+    // drive that sees FOV takes the other flag bits (all zero) as meant rather than defaulted.
+    d[1] = ((immed as u8) << 1) | ((disable_certification as u8) * 0xA0);
     d[3] = 8; // format descriptor length
     d[4..8].copy_from_slice(&blocks.to_be_bytes());
     d[8] = format_type << 2;
@@ -435,7 +443,7 @@ mod tests {
     fn format_parameter_list_layout() {
         // DVD-RW quick grow: format type 0x13, "block size × 2k" = 16 in the last byte.
         let p = format_parameter_list(0x13, 0x1000, [0, 0, 16], true, false);
-        assert_eq!(p[1], 0x82, "FOV | IMMED");
+        assert_eq!(p[1], 0x02, "bare IMMED, as libburn sends it for the quick grow");
         assert_eq!(p[3], 8, "descriptor length");
         assert_eq!(p[4..8], 0x1000u32.to_be_bytes());
         assert_eq!(p[8], 0x13 << 2, "format type sits in bits 7:2");

@@ -7,6 +7,7 @@ pub mod css_cmd;
 pub mod medium;
 mod diagnose;
 mod read;
+mod write;
 pub mod speed;
 
 pub use read::ReadStats;

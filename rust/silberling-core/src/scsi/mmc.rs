@@ -522,6 +522,10 @@ pub struct DiscInfo {
     pub last_track: u16,
     /// Raw disc status (0 = blank, 1 = appendable, 2 = complete), for decisions rather than text.
     pub status_code: u8,
+    /// Background format status, byte 7 bits 1:0 – only meaningful on DVD+RW: 0 = never
+    /// formatted, 1 = formatting started but interrupted, 2 = in progress, 3 = complete. libburn
+    /// (`write.c: burn_disc_setup_dvd_plus_rw`) formats before writing exactly when this is 0 or 1.
+    pub bg_format_status: u8,
 }
 
 pub fn parse_disc_info(d: &[u8]) -> Option<DiscInfo> {
@@ -547,6 +551,7 @@ pub fn parse_disc_info(d: &[u8]) -> Option<DiscInfo> {
         // Like the session count, the last-track number is split: LSB early, MSB appended later.
         last_track: u16::from_be_bytes([*d.get(11).unwrap_or(&0), d[6]]),
         status_code: d[2] & 0x03,
+        bg_format_status: d[7] & 0x03,
     })
 }
 

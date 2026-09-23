@@ -45,6 +45,29 @@ impl Profile {
         })
     }
 
+    /// The MMC profile number, the inverse of [`Profile::from_mmc`].
+    pub fn code(self) -> u16 {
+        match self {
+            Profile::DvdMinusR => 0x11,
+            Profile::DvdMinusRwSeq => 0x14,
+            Profile::DvdMinusRwRestricted => 0x13,
+            Profile::DvdPlusR => 0x1B,
+            Profile::DvdPlusRw => 0x1A,
+            Profile::CdR => 0x09,
+            Profile::CdRw => 0x0A,
+        }
+    }
+
+    /// The write type a burn uses unless told otherwise: DAO where it exists, TAO on CD, packets
+    /// on the randomly writable media.
+    pub fn default_write_type(self) -> WriteType {
+        match self {
+            Profile::DvdMinusR | Profile::DvdMinusRwSeq | Profile::DvdPlusR => WriteType::Dao,
+            Profile::DvdMinusRwRestricted | Profile::DvdPlusRw => WriteType::Packet,
+            Profile::CdR | Profile::CdRw => WriteType::Tao,
+        }
+    }
+
     /// German plain text for the UI and the log.
     pub fn text(self) -> &'static str {
         match self {
@@ -102,7 +125,8 @@ pub enum Step {
     SelectWriteParams,
     /// READ TRACK INFORMATION (0x52) for the next writable address. Also the damage check.
     ReadNwa,
-    /// RESERVE TRACK (0x53) with the track size rounded up to the chunk size.
+    /// RESERVE TRACK (0x53) with the track size from [`track_layout`] – exact on DVD-R/-RW DAO,
+    /// rounded up to whole chunks on DVD+R.
     ReserveTrack,
     /// The data itself: WRITE(10) (0x2A) in chunks, starting at the NWA.
     WriteData,
@@ -123,13 +147,17 @@ pub enum Step {
 /// - DVD+R: `burn_disc_open_track_dvd_plus_r` (**no** write params – NWA → reserve track),
 ///   `burn_disc_close_track_dvd_plus_r` + `burn_disc_finalize_dvd_plus_r`. Each session becomes one
 ///   logical track, so the track close and the session close belong together.
-/// - DVD+RW: `burn_disc_setup_dvd_plus_rw` – FORMAT UNIT if the background format status says so,
-///   then plain writes; `burn_disc_close_session_dvd_plus_rw` does not close anything on the disc.
+/// - DVD+RW: `burn_disc_setup_dvd_plus_rw` – FORMAT UNIT if the background format status says so
+///   ([`plus_rw_format`]), then plain writes. If a format was started, the session gets closed
+///   afterwards to end the background format "in a DVD-ROM compatible way"
+///   (`burn_disc_close_session_dvd_plus_rw`); otherwise nothing is closed. That close depends on
+///   what happened at run time, so it is not in the list – the burner appends it.
 /// - DVD-RW restricted overwrite: `burn_disc_setup_dvd_minus_rw` – "quick grow" format, then plain
 ///   writes. libburn *composes* a page 5 for this profile but leaves the sending commented out,
 ///   with a long note about MMC-5 7.5.2 ("this mode page shall not be used") versus growisofs,
 ///   which sends one anyway. We do the same: [`mode_page_5`] can build it, the recipe does not
-///   send it. If a drive turns out to need it, this is the one line to flip.
+///   send it. If a drive turns out to need it, this is the one line to flip. Whether the quick grow
+///   is needed at all is decided at run time from READ FORMAT CAPACITIES ([`minus_rw_quick_grow`]).
 pub fn recipe(profile: Profile, write_type: WriteType, finalize: bool) -> Vec<Step> {
     let mut steps = Vec::new();
     match profile {
@@ -297,10 +325,129 @@ pub const ECC_BYTES: u32 = ECC_SECTORS * 2048;
 /// path already uses (`drive::read::MAX_TRANSFER_SECTORS`). 128 KiB broke for libburn; don't.
 pub const CHUNK_SECTORS: u32 = 32;
 
-/// Rounds a track size up to a whole number of chunks, as `burn_disc_open_track_dvd_minus_r` does
-/// before RESERVE TRACK.
+/// Rounds a track size up to a whole number of chunks – for the media that get their last chunk
+/// padded, see [`pads_last_chunk`].
 pub fn round_up_to_chunk(sectors: u32) -> u32 {
     sectors.div_ceil(CHUNK_SECTORS) * CHUNK_SECTORS
+}
+
+/// A CD track has to be at least 4 seconds long, 300 sectors; libburn pads shorter ones with
+/// zeros (`write.c: burn_write_track_minsize`).
+pub const MIN_CD_TRACK_SECTORS: u32 = 300;
+
+/// Whether the last chunk of the track gets filled up with zeros to a whole chunk – libburn's
+/// `obs_pad`, set per profile in `write.c: burn_dvd_write_sync`:
+///
+/// - DVD-R/-RW sequential **DAO: no**. The reservation is the exact track size, and the last WRITE
+///   is simply shorter. (An earlier draft of this concept rounded here; libburn does not.)
+/// - DVD-R/-RW sequential incremental: yes.
+/// - DVD-RW restricted overwrite: yes – "Rigid Restricted Overwrite demands this".
+/// - DVD+R: yes, the drive would pad silently anyway.
+/// - DVD+RW: no, it is randomly writable and does its own read-modify-write.
+/// - CD: no, a CD has no ECC block (it has the minimum track length instead).
+pub fn pads_last_chunk(profile: Profile, write_type: WriteType) -> bool {
+    match profile {
+        Profile::DvdMinusR | Profile::DvdMinusRwSeq => write_type != WriteType::Dao,
+        Profile::DvdMinusRwRestricted | Profile::DvdPlusR => true,
+        Profile::DvdPlusRw | Profile::CdR | Profile::CdRw => false,
+    }
+}
+
+/// How many sectors actually go onto the disc for an image, and what gets reserved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct TrackLayout {
+    /// Sectors coming from the image.
+    pub image_sectors: u32,
+    /// Sectors written, zero padding included.
+    pub write_sectors: u32,
+    /// RESERVE TRACK size, if this recipe reserves at all.
+    pub reserve: Option<u32>,
+}
+
+impl TrackLayout {
+    pub fn padding(&self) -> u32 {
+        self.write_sectors - self.image_sectors
+    }
+}
+
+pub fn track_layout(profile: Profile, write_type: WriteType, image_sectors: u32) -> TrackLayout {
+    let mut write_sectors = image_sectors;
+    if profile.is_cd() {
+        write_sectors = write_sectors.max(MIN_CD_TRACK_SECTORS);
+    }
+    if pads_last_chunk(profile, write_type) {
+        write_sectors = round_up_to_chunk(write_sectors);
+    }
+    let reserves = recipe(profile, write_type, false).contains(&Step::ReserveTrack);
+    TrackLayout { image_sectors, write_sectors, reserve: reserves.then_some(write_sectors) }
+}
+
+/// Which track to ask READ TRACK INFORMATION about. Overwritable media have exactly one track;
+/// sequential media want the last one of the last session; DVD+R accepts the "invisible track"
+/// 0xFF. Wrong number here means the drive answers about the wrong part of the disc.
+pub fn nwa_track(profile: Profile, last_track: u16) -> u32 {
+    match profile {
+        Profile::DvdMinusRwRestricted | Profile::DvdPlusRw => 1,
+        Profile::DvdMinusR | Profile::DvdMinusRwSeq => last_track.max(1) as u32,
+        // CD and DVD+R both answer about the "invisible" next track under 0xFF.
+        Profile::DvdPlusR | Profile::CdR | Profile::CdRw => 0xFF,
+    }
+}
+
+/// One FORMAT UNIT parameter list, fully decided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct FormatRequest {
+    pub format_type: u8,
+    pub blocks: u32,
+    pub type_param: [u8; 3],
+    /// A refusal is logged and ignored (libburn's `tolerate_failure`).
+    pub tolerate_failure: bool,
+}
+
+/// What to do about formatting before the first write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct FormatPlan {
+    pub request: Option<FormatRequest>,
+    /// Close the session after writing – set when the format ran (or the medium is in an
+    /// intermediate state). libburn's `needs_close_session`.
+    pub close_session_after: bool,
+    /// German, for the log.
+    pub why: &'static str,
+}
+
+/// DVD+RW before writing, after `burn_disc_setup_dvd_plus_rw` + `mmc_format_unit`: format when
+/// the background format status (DISC INFORMATION byte 7) is 0 (never formatted) or 1 (started,
+/// interrupted – then with the Restart bit). 2 (running) and 3 (complete) need nothing.
+/// Format type 0x26, "maximum capacity" = all ones.
+pub fn plus_rw_format(bg_format_status: u8) -> FormatPlan {
+    let restart = match bg_format_status {
+        0 => false,
+        1 => true,
+        2 => return FormatPlan { request: None, close_session_after: false, why: "DVD+RW: Hintergrundformatierung läuft bereits" },
+        _ => return FormatPlan { request: None, close_session_after: false, why: "DVD+RW: bereits formatiert" },
+    };
+    FormatPlan {
+        request: Some(FormatRequest { format_type: 0x26, blocks: u32::MAX, type_param: [0, 0, u8::from(restart)], tolerate_failure: false }),
+        close_session_after: true,
+        why: if restart { "DVD+RW: unterbrochene Hintergrundformatierung wird fortgesetzt" } else { "DVD+RW: noch nie formatiert, Hintergrundformatierung wird gestartet" },
+    }
+}
+
+/// DVD-RW restricted overwrite before writing from LBA 0, after `mmc_format_unit` with profile
+/// 0x13 and size 0: a quick grow (format type 0x13, 16 in the last type byte) unless READ FORMAT
+/// CAPACITIES says there is nothing to grow.
+///
+/// `current_descriptor_type` is the type of the current/maximum capacity descriptor (2 =
+/// formatted, 3 = intermediate), `quick_grow_blocks` the size of an offered format 0x13, if any.
+pub fn minus_rw_quick_grow(current_descriptor_type: Option<u8>, quick_grow_blocks: Option<u32>) -> FormatPlan {
+    let grow = |tolerate_failure| Some(FormatRequest { format_type: 0x13, blocks: 0, type_param: [0, 0, 16], tolerate_failure });
+    match (quick_grow_blocks, current_descriptor_type) {
+        (Some(0), _) => FormatPlan { request: None, close_session_after: false, why: "DVD-RW Restricted Overwrite: nichts mehr zu vergrößern" },
+        (Some(_), _) => FormatPlan { request: grow(false), close_session_after: true, why: "DVD-RW Restricted Overwrite: Quick Grow angeboten, wird ausgeführt" },
+        (None, Some(2)) => FormatPlan { request: None, close_session_after: false, why: "DVD-RW Restricted Overwrite: bereits formatiert" },
+        (None, Some(3)) => FormatPlan { request: None, close_session_after: true, why: "DVD-RW Restricted Overwrite: Zwischenzustand, Session wird am Ende geschlossen" },
+        _ => FormatPlan { request: grow(true), close_session_after: true, why: "DVD-RW Restricted Overwrite: Zustand unklar, Quick Grow wird versucht (Ablehnung wird toleriert)" },
+    }
 }
 
 #[cfg(test)]
@@ -339,7 +486,7 @@ mod tests {
     }
 
     #[test]
-    fn plus_rw_formats_once_and_never_closes() {
+    fn plus_rw_recipe_formats_and_leaves_the_conditional_close_to_the_burner() {
         let steps = recipe(Profile::DvdPlusRw, WriteType::Packet, true);
         assert_eq!(steps, vec![Step::FormatUnit { background: true }, Step::WriteData, Step::SyncCache]);
     }
@@ -427,6 +574,13 @@ mod tests {
     }
 
     #[test]
+    fn profile_codes_round_trip() {
+        for code in [0x11, 0x14, 0x13, 0x1B, 0x1A, 0x09, 0x0A] {
+            assert_eq!(Profile::from_mmc(code).unwrap().code(), code);
+        }
+    }
+
+    #[test]
     fn cd_profiles_are_recognised() {
         assert_eq!(Profile::from_mmc(0x09), Some(Profile::CdR));
         assert_eq!(Profile::from_mmc(0x0A), Some(Profile::CdRw));
@@ -451,6 +605,69 @@ mod tests {
         assert_eq!(round_up_to_chunk(33), 64);
         // A chunk is a whole number of ECC blocks, which is what the drive really cares about.
         assert_eq!(CHUNK_SECTORS % ECC_SECTORS, 0);
+    }
+
+    #[test]
+    fn dvd_minus_r_dao_reserves_exactly_and_pads_nothing() {
+        // libburn: obs_pad = 0 for sequential DAO. An odd size stays odd.
+        let l = track_layout(Profile::DvdMinusR, WriteType::Dao, 1000);
+        assert_eq!(l, TrackLayout { image_sectors: 1000, write_sectors: 1000, reserve: Some(1000) });
+        assert_eq!(l.padding(), 0);
+    }
+
+    #[test]
+    fn dvd_plus_r_reserves_and_pads_to_whole_chunks() {
+        let l = track_layout(Profile::DvdPlusR, WriteType::Dao, 1000);
+        assert_eq!(l.write_sectors, 1024);
+        assert_eq!(l.reserve, Some(1024));
+        assert_eq!(l.padding(), 24);
+    }
+
+    #[test]
+    fn incremental_and_restricted_overwrite_pad_without_reserving() {
+        let inc = track_layout(Profile::DvdMinusRwSeq, WriteType::Packet, 33);
+        assert_eq!((inc.write_sectors, inc.reserve), (64, None));
+        let ro = track_layout(Profile::DvdMinusRwRestricted, WriteType::Packet, 33);
+        assert_eq!((ro.write_sectors, ro.reserve), (64, None));
+        let prw = track_layout(Profile::DvdPlusRw, WriteType::Packet, 33);
+        assert_eq!((prw.write_sectors, prw.reserve), (33, None), "DVD+RW is not padded");
+    }
+
+    #[test]
+    fn a_cd_track_is_at_least_300_sectors_but_otherwise_unpadded() {
+        assert_eq!(track_layout(Profile::CdR, WriteType::Tao, 10).write_sectors, 300);
+        assert_eq!(track_layout(Profile::CdR, WriteType::Tao, 1001).write_sectors, 1001);
+        assert_eq!(track_layout(Profile::CdRw, WriteType::Tao, 1001).reserve, None);
+    }
+
+    #[test]
+    fn plus_rw_formats_only_when_never_or_partly_formatted() {
+        let fresh = plus_rw_format(0);
+        let req = fresh.request.unwrap();
+        assert_eq!((req.format_type, req.blocks, req.type_param), (0x26, u32::MAX, [0, 0, 0]));
+        assert!(fresh.close_session_after);
+        assert_eq!(plus_rw_format(1).request.unwrap().type_param, [0, 0, 1], "restart bit");
+        assert_eq!(plus_rw_format(2).request, None);
+        assert_eq!(plus_rw_format(3), FormatPlan { request: None, close_session_after: false, why: "DVD+RW: bereits formatiert" });
+    }
+
+    #[test]
+    fn restricted_overwrite_quick_grow_follows_the_format_capacities() {
+        assert_eq!(minus_rw_quick_grow(Some(2), None).request, None);
+        let intermediate = minus_rw_quick_grow(Some(3), None);
+        assert!(intermediate.request.is_none() && intermediate.close_session_after);
+        let offered = minus_rw_quick_grow(Some(2), Some(5000)).request.unwrap();
+        assert_eq!((offered.format_type, offered.type_param, offered.tolerate_failure), (0x13, [0, 0, 16], false));
+        assert!(minus_rw_quick_grow(Some(1), None).request.unwrap().tolerate_failure);
+        assert_eq!(minus_rw_quick_grow(None, Some(0)).request, None);
+    }
+
+    #[test]
+    fn nwa_track_per_profile() {
+        assert_eq!(nwa_track(Profile::CdR, 1), 0xFF);
+        assert_eq!(nwa_track(Profile::DvdMinusR, 0), 1);
+        assert_eq!(nwa_track(Profile::DvdMinusR, 3), 3);
+        assert_eq!(nwa_track(Profile::DvdPlusRw, 9), 1);
     }
 
     #[test]

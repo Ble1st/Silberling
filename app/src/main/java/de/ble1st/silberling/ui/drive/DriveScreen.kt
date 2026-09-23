@@ -283,6 +283,8 @@ private fun Connected(s: DriveState.Connected) {
 
     s.blank?.let { BlankCard(it) }
     s.blankError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+    s.blank?.let { b -> if (b.burnable && b.canSimulate && s.burn == null) TestBurnButton(b, s.busy == null) }
+    s.burn?.let { BurnCard(it, running = s.busy == DriveManager.BURN_BUSY) }
 
     OutlinedButton(
         onClick = {

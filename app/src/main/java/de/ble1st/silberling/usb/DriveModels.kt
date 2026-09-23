@@ -341,3 +341,98 @@ data class WriteSpeed(val kbps: Long) {
         fun from(o: JSONObject) = WriteSpeed(o.optLong("write_kbps"))
     }
 }
+
+/** Live state of a running burn, from `nativeBurnProgress`. */
+data class BurnProgress(
+    val phase: String,
+    val phaseText: String,
+    val doneSectors: Long,
+    val totalSectors: Long,
+    val rateKbps: Long,
+    val bufferPercent: Int?,
+    val queueChunks: Int,
+    /** Progress of a closing/formatting step as the drive reports it. */
+    val phasePercent: Double?,
+) {
+    val fraction: Float get() = if (totalSectors > 0) (doneSectors.toFloat() / totalSectors).coerceIn(0f, 1f) else 0f
+    val doneMib: Long get() = doneSectors * 2048 / (1024 * 1024)
+    val totalMib: Long get() = totalSectors * 2048 / (1024 * 1024)
+
+    companion object {
+        fun from(o: JSONObject) = BurnProgress(
+            phase = o.optString("phase"),
+            phaseText = o.optString("phase_text"),
+            doneSectors = o.optLong("done_sectors"),
+            totalSectors = o.optLong("total_sectors"),
+            rateKbps = o.optLong("rate_kbps"),
+            bufferPercent = if (o.isNull("buffer_percent")) null else o.optInt("buffer_percent"),
+            queueChunks = o.optInt("queue_chunks"),
+            phasePercent = if (o.isNull("phase_percent")) null else o.optDouble("phase_percent"),
+        )
+    }
+}
+
+/** The "Brennbilanz" – written at the end of every burn, successful or not. */
+data class BurnReport(
+    val failed: Boolean,
+    val profile: String,
+    val simulate: Boolean,
+    val image: String,
+    val writtenSectors: Long,
+    val writeSectors: Long,
+    val writeKbps: Long?,
+    val durationMs: Long,
+    val writeMs: Long,
+    val meanKbps: Long,
+    val minKbps: Long?,
+    val bufferMinPercent: Int?,
+    val errorCode: String?,
+    val error: String?,
+    val steps: List<Pair<String, Long>>,
+) {
+    companion object {
+        fun from(o: JSONObject): BurnReport {
+            val r = o.getJSONObject("report")
+            val layout = r.optJSONObject("layout")
+            val steps = r.optJSONArray("steps")
+            return BurnReport(
+                failed = o.optBoolean("failed"),
+                profile = r.optString("profile"),
+                simulate = r.optBoolean("simulate"),
+                image = r.optString("image"),
+                writtenSectors = r.optLong("written_sectors"),
+                writeSectors = layout?.optLong("write_sectors") ?: 0,
+                writeKbps = r.optLongOrNull("write_kbps"),
+                durationMs = r.optLong("duration_ms"),
+                writeMs = r.optLong("write_ms"),
+                meanKbps = r.optLong("mean_kbps"),
+                minKbps = r.optLongOrNull("min_kbps"),
+                bufferMinPercent = if (r.isNull("buffer_min_percent")) null else r.optInt("buffer_min_percent"),
+                errorCode = r.optStringOrNull("error_code"),
+                error = r.optStringOrNull("error"),
+                steps = if (steps == null) emptyList() else (0 until steps.length()).map {
+                    val s = steps.getJSONObject(it)
+                    s.optString("what") to s.optLong("ms")
+                },
+            )
+        }
+    }
+}
+
+/**
+ * KONZEPT-BRENNEN §4.5: while burning, the drive has to hang on the hub's power supply. The
+ * proof is positive: the phone is being charged (the hub feeds back) even though the drive
+ * works. A phone discharging under load means the drive most likely runs off the battery.
+ */
+data class PowerCheck(val external: Boolean, val line: String)
+
+/** A test burn: what was asked for, how far it got, how it ended. */
+data class BurnRun(
+    val sizeMib: Int,
+    val writeKbps: Long?,
+    val progress: BurnProgress? = null,
+    val power: PowerCheck? = null,
+    val report: BurnReport? = null,
+    val error: String? = null,
+    val cancelRequested: Boolean = false,
+)

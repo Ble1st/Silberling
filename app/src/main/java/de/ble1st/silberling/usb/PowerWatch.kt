@@ -142,6 +142,23 @@ object PowerWatch {
         return hint
     }
 
+    /**
+     * KONZEPT-BRENNEN §4.5, the positive check for external power: the phone is plugged in (the
+     * powered hub feeds back) or at least not discharging. Takes a fresh sample, also into the
+     * ring, and logs the verdict with the reading behind it.
+     */
+    fun checkExternalSupply(context: Context, moment: String): PowerCheck {
+        val s = take(context)
+        val external = s.plugged != "Akku" && s.plugged != "?" || s.currentNow >= 0
+        val verdict = if (external) {
+            "Quelle ${s.plugged}, CURRENT_NOW ${s.currentNow} ≥ 0 oder geladen → externe Versorgung bestätigt"
+        } else {
+            "Entladung (CURRENT_NOW ${s.currentNow}, Quelle ${s.plugged}) → externe Versorgung nicht nachgewiesen"
+        }
+        if (external) SLog.i(TAG, "Stromprüfung ($moment): $verdict") else SLog.w(TAG, "Stromprüfung ($moment): $verdict")
+        return PowerCheck(external, s.line())
+    }
+
     /** True once the same session lost the drive under load more than once. */
     @Synchronized
     fun repeatedBrownouts(): Boolean = suspectedBrownouts >= 2

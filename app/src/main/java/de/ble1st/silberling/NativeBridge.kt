@@ -55,6 +55,18 @@ object NativeBridge {
     /** Judges the blank in the tray (BlankInfo JSON). Read-only: sends no write command. */
     @JvmStatic external fun nativeDriveInspectMedium(handle: Long): String?
 
+    /**
+     * Step 7.4: simulated burn of a test pattern (laser off). Blocks for the whole burn – call it
+     * on the drive dispatcher. `request`: `{"sectors":…,"write_kbps":…|null,"simulate":true}`.
+     */
+    @JvmStatic external fun nativeBurnTest(handle: Long, request: String): String?
+
+    /** Latest progress of the running burn (JSON) or null. Safe from any thread, no drive lock. */
+    @JvmStatic external fun nativeBurnProgress(): String?
+
+    /** Asks the running burn to stop (honoured until the last WRITE). */
+    @JvmStatic external fun nativeBurnCancel()
+
     @JvmStatic external fun nativeDriveUsbReset(handle: Long): String?
 
     /** UDF + VIDEO_TS listing of the inserted disc (DiscListing JSON). */

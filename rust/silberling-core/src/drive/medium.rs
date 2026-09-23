@@ -14,7 +14,7 @@ use log::{debug, info, warn};
 use serde::Serialize;
 
 use super::{CmdError, Drive, T_NORMAL};
-use crate::burn::recipe::{Profile, WriteType};
+use crate::burn::recipe::{Profile, WriteType, nwa_track};
 use crate::hex;
 use crate::scsi::cdb;
 use crate::scsi::mmc;
@@ -67,18 +67,6 @@ impl BlankInfo {
             Some(mib) => format!("{}, {}, {} MiB", self.profile_name, self.disc_status.as_deref().unwrap_or("Zustand unbekannt"), mib),
             None => format!("{}, {}", self.profile_name, self.disc_status.as_deref().unwrap_or("Zustand unbekannt")),
         }
-    }
-}
-
-/// Which track to ask READ TRACK INFORMATION about. Overwritable media have exactly one track;
-/// sequential media want the last one of the last session; DVD+R accepts the "invisible track"
-/// 0xFF. Wrong number here means the drive answers about the wrong part of the disc.
-fn nwa_track(profile: Profile, last_track: u16) -> u32 {
-    match profile {
-        Profile::DvdMinusRwRestricted | Profile::DvdPlusRw => 1,
-        Profile::DvdMinusR | Profile::DvdMinusRwSeq => last_track.max(1) as u32,
-        // CD and DVD+R both answer about the "invisible" next track under 0xFF.
-        Profile::DvdPlusR | Profile::CdR | Profile::CdRw => 0xFF,
     }
 }
 

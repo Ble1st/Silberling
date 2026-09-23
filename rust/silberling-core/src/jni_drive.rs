@@ -37,11 +37,11 @@ pub(crate) fn shared_drive(handle: i64) -> Option<Arc<Mutex<UsbDrive>>> {
     registry().get(&handle).cloned()
 }
 
-fn ok<T: Serialize>(value: &T) -> String {
+pub(crate) fn ok<T: Serialize>(value: &T) -> String {
     json!({ "ok": true, "value": value }).to_string()
 }
 
-fn err(message: &str, disconnected: bool) -> String {
+pub(crate) fn err(message: &str, disconnected: bool) -> String {
     json!({ "ok": false, "error": message, "disconnected": disconnected }).to_string()
 }
 
@@ -50,7 +50,7 @@ fn cmd_err(e: &CmdError) -> String {
 }
 
 /// Looks up `handle`, locks the drive and runs `f`, logging entry, exit and duration.
-fn drive_call(env: &mut JNIEnv, name: &str, handle: jlong, f: impl FnOnce(&mut UsbDrive) -> String) -> jstring {
+pub(crate) fn drive_call(env: &mut JNIEnv, name: &str, handle: jlong, f: impl FnOnce(&mut UsbDrive) -> String) -> jstring {
     let started = Instant::now();
     debug!("JNI {name}(handle={handle}) →");
     let json = guard(name, err(&format!("interner Fehler (Panic) in {name}"), false), || {
