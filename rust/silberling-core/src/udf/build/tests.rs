@@ -162,3 +162,91 @@ fn a_video_ts_without_ifo_is_warned_about() {
     assert!(l.warnings.iter().any(|w| w.contains("ohne VIDEO_TS.IFO")), "{:?}", l.warnings);
     assert!(l.warnings.iter().any(|w| w.contains("NOTIZ.TXT")), "{:?}", l.warnings);
 }
+
+mod bridge {
+    use super::*;
+    use crate::iso9660::IsoVolume;
+
+    fn iso_names(src: &mut dyn SectorSource, vol: &IsoVolume, path: &str) -> Vec<String> {
+        let d = vol.dir_at(src, path).unwrap();
+        vol.read_dir(src, d).unwrap().into_iter().map(|e| e.name).collect()
+    }
+
+    #[test]
+    fn the_joliet_tree_has_the_real_names_and_the_same_data_as_udf() {
+        let entries = vec![file("LIESMICH.txt", 6), file("Fotos/Größe über alles.jpg", 5000), file("Fotos/日本/寿司.png", 3 * SECTOR as u64), dir("Leer"), file("Null.bin", 0)];
+        let layout = plan("Meine Daten", &entries, 1_790_000_000_000).unwrap();
+        let data = |i: usize| Some(content(i, entries[i].size));
+        let mut src = LayoutSource { layout: &layout, data: &data };
+        let iso = IsoVolume::open(&mut src).unwrap();
+        assert_eq!(iso.joliet, Some(3));
+        assert_eq!(iso.volume_id, "Meine Daten");
+        assert_eq!(iso.volume_sectors, layout.total_sectors);
+        let mut root = iso_names(&mut src, &iso, "");
+        root.sort();
+        assert_eq!(root, ["Fotos", "LIESMICH.txt", "Leer", "Null.bin"]);
+        assert_eq!(iso_names(&mut src, &iso, "Fotos/日本"), ["寿司.png"]);
+        let fotos_dir = iso.dir_at(&mut src, "Fotos").unwrap();
+        let fotos = iso.read_dir(&mut src, fotos_dir).unwrap();
+        let jpg = fotos.iter().find(|e| e.name == "Größe über alles.jpg").unwrap();
+        assert_eq!(jpg.size, 5000);
+        assert_eq!(jpg.modified, "2026-09-21 14:13:20");
+        let udf = UdfVolume::open(&mut src).unwrap();
+        assert_eq!(udf.lookup(&mut src, "Fotos/Größe über alles.jpg").unwrap().start_lba(), Some(jpg.extents[0].lba), "one copy of the data");
+        let mut buf = vec![0u8; 3 * SECTOR];
+        src.read(jpg.extents[0].lba, 3, &mut buf).unwrap();
+        assert_eq!(&buf[..5000], &content(1, 5000)[..]);
+    }
+
+    #[test]
+    fn the_primary_tree_is_8_3_upper_case_and_clashes_get_a_tilde() {
+        let entries = vec![file("Foto 1.jpg", 10), file("foto_1.jpg", 20), file("sehr langer Dateiname mit vielen Wörtern.dokument", 5)];
+        let layout = plan("x", &entries, 0).unwrap();
+        assert!(layout.iso_renamed >= 3);
+        // Read the primary tree: descriptor 16 without Joliet.
+        let data = |_: usize| None;
+        let mut src = LayoutSource { layout: &layout, data: &data };
+        let mut d16 = vec![0u8; SECTOR];
+        src.read(16, 1, &mut d16).unwrap();
+        let root = crate::iso9660::DirRef { lba: u32::from_le_bytes(d16[158..162].try_into().unwrap()), size: u32::from_le_bytes(d16[166..170].try_into().unwrap()) };
+        let mut dir = vec![0u8; root.size as usize];
+        src.read(root.lba, root.size / SECTOR as u32, &mut dir).unwrap();
+        let text = String::from_utf8_lossy(&dir);
+        assert!(text.contains("FOTO_1.JPG;1") && text.contains("FOTO_1~1.JPG;1"), "{text}");
+        assert!(text.contains("SEHR_LANGER_DATEINAME_W.DOKUMEN;1") || text.contains(".DOKUMENT;1"), "{text}");
+        assert_eq!(&d16[40..44], b"X   ");
+    }
+
+    #[test]
+    fn a_dvd_keeps_its_names_in_the_iso_tree() {
+        let s = SECTOR as u64;
+        let entries = vec![file("VIDEO_TS/VIDEO_TS.IFO", 4 * s), file("VIDEO_TS/VTS_01_0.IFO", 10 * s), file("VIDEO_TS/VTS_01_1.VOB", 50 * s)];
+        let layout = plan("FILM", &entries, 0).unwrap();
+        assert_eq!(layout.iso_renamed, 0);
+        let data = |_: usize| None;
+        let mut src = LayoutSource { layout: &layout, data: &data };
+        let iso = IsoVolume::open(&mut src).unwrap();
+        let vts_dir = iso.dir_at(&mut src, "VIDEO_TS").unwrap();
+        let vts = iso.read_dir(&mut src, vts_dir).unwrap();
+        let udf = UdfVolume::open(&mut src).unwrap();
+        for e in &vts {
+            let u = udf.lookup(&mut src, &format!("VIDEO_TS/{}", e.name)).unwrap();
+            assert_eq!(u.start_lba(), Some(e.extents[0].lba), "{}", e.name);
+        }
+        // The explorer still prefers UDF.
+        assert!(crate::discfs::DiscFs::open(&mut src).unwrap().info.filesystem.starts_with("UDF"));
+    }
+
+    #[test]
+    fn a_file_over_4_gib_gets_a_multi_extent_record() {
+        let size = 5 * 1024 * 1024 * 1024u64 + 7;
+        let layout = plan("X", &[file("riesig.bin", size)], 0).unwrap();
+        let data = |_: usize| None;
+        let mut src = LayoutSource { layout: &layout, data: &data };
+        let iso = IsoVolume::open(&mut src).unwrap();
+        let e = &iso.read_dir(&mut src, iso.root()).unwrap()[0];
+        assert_eq!(e.size, size);
+        assert_eq!(e.extents.len(), 2);
+        assert_eq!(e.extents[1].lba, e.extents[0].lba + (crate::iso9660::bridge::MAX_ISO_EXTENT / SECTOR as u64) as u32);
+    }
+}

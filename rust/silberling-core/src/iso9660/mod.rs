@@ -11,6 +11,7 @@
 //! Rock Ridge (POSIX names in the system use area) is not interpreted; a disc with Rock Ridge
 //! almost always has Joliet too.
 
+pub mod bridge;
 pub mod writer;
 
 use log::{debug, info, warn};

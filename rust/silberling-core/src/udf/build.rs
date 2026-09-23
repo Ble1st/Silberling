@@ -6,18 +6,22 @@
 //!
 //! | where | what |
 //! |---|---|
-//! | 16–18 | Volume Recognition Sequence: BEA01, NSR02, TEA01 |
+//! | 16–18 | ISO 9660 bridge (8.5): PVD, Joliet SVD, terminator |
+//! | 19–21 | UDF Volume Recognition Sequence: BEA01, NSR02, TEA01 |
 //! | 32–37 | Main VDS: PVD, IUVD, PD, LVD, USD, TD |
 //! | 48–53 | Reserve VDS (same) |
 //! | 64–65 | Logical Volume Integrity Descriptor (closed) + TD |
 //! | 256 | Anchor (AVDP) |
-//! | 257.. | Partition: FSD, TD, one File Entry per file/folder, folder contents (FIDs), then the file data |
+//! | 257.. | Partition: FSD, TD, one File Entry per file/folder, folder contents (FIDs), the ISO 9660 path tables and directories, then the file data |
 //! | last | Anchor (AVDP) |
 //!
 //! File data follows in one piece per file: `VIDEO_TS` first in the order DVD players need
 //! (VIDEO_TS.IFO/VOB/BUP, then per title set IFO, menu VOB, title VOBs, BUP – contiguous, no
 //! gaps: the IFOs address VOBs by their offset from the IFO), then everything else, folder by
 //! folder. A file larger than one short_ad can describe (just under 1 GiB) gets several.
+//!
+//! The ISO 9660 + Joliet tree ([`crate::iso9660::bridge`]) points at the same file data; it lies
+//! inside the UDF partition as space UDF simply does not reference.
 //!
 //! Everything read-only (partition access type 1), no space bitmaps – a finalised disc.
 //! Names in OSTA CS0: 8-bit where every character fits into Latin-1, else 16-bit.
@@ -28,6 +32,7 @@ use log::{debug, info, warn};
 use serde::Serialize;
 
 use super::descriptors::crc_itu;
+use crate::iso9660::bridge::{self, BridgeNode};
 use crate::source::SECTOR;
 
 pub const PARTITION_START: u32 = 257;
@@ -93,6 +98,8 @@ pub struct UdfLayout {
     pub dir_count: usize,
     pub data_bytes: u64,
     pub video_ts: Option<VideoTsInfo>,
+    /// Names the ISO 9660 tree had to change (upper case, 8.3 characters, clashes).
+    pub iso_renamed: usize,
     pub warnings: Vec<String>,
 }
 
@@ -111,6 +118,8 @@ impl UdfLayout {
             data_bytes: self.data_bytes,
             metadata_sectors: self.front_sectors(),
             video_ts: self.video_ts.clone(),
+            iso_bridge: true,
+            iso_renamed: self.iso_renamed,
             warnings: self.warnings.clone(),
         }
     }
@@ -125,6 +134,8 @@ pub struct LayoutSummary {
     pub data_bytes: u64,
     pub metadata_sectors: u32,
     pub video_ts: Option<VideoTsInfo>,
+    pub iso_bridge: bool,
+    pub iso_renamed: usize,
     pub warnings: Vec<String>,
 }
 
@@ -165,6 +176,14 @@ fn civil(days: i64) -> (i64, u32, u32) {
     let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
     let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
     (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+/// Milliseconds since 1970 → (year, month, day, hour, minute, second), UTC.
+pub(crate) fn utc(ms: i64) -> (i64, u32, u32, u32, u32, u32) {
+    let secs = ms.div_euclid(1000);
+    let (y, mo, d) = civil(secs.div_euclid(86_400));
+    let tod = secs.rem_euclid(86_400);
+    (y, mo, d, (tod / 3600) as u32, (tod / 60 % 60) as u32, (tod % 60) as u32)
 }
 
 /// ECMA-167 timestamp, UTC (type 1, offset 0).
@@ -329,6 +348,16 @@ pub fn plan(volume_id: &str, entries: &[TreeEntry], now_ms: i64) -> Result<UdfLa
         let block = nodes[d].data_block;
         nodes[d].fids = fids(&nodes, d, block);
     }
+    // 8.5: the ISO 9660 region; its size does not depend on where things go, so measure first.
+    let bridge_nodes = |nodes: &[Node]| -> Vec<BridgeNode> {
+        nodes
+            .iter()
+            .map(|n| BridgeNode { name: n.name.clone(), is_dir: n.is_dir, size: n.size, mtime_ms: n.mtime_ms, parent: n.parent, children: n.children.clone(), lba: PARTITION_START + n.data_block })
+            .collect()
+    };
+    let iso_block = next;
+    let iso_sectors = (bridge::build(&bridge_nodes(&nodes), &volume_id, 0, 0, now_ms).region.len() / SECTOR) as u32;
+    next += iso_sectors;
     let first_data_block = next;
     // File data: VIDEO_TS first, then folder by folder.
     let mut order: Vec<usize> = Vec::new();
@@ -358,9 +387,20 @@ pub fn plan(volume_id: &str, entries: &[TreeEntry], now_ms: i64) -> Result<UdfLa
     let mut front = vec![0u8; front_sectors as usize * SECTOR];
     let sector = |_: &mut Vec<u8>, lba: u32| lba as usize * SECTOR..(lba as usize + 1) * SECTOR;
 
-    // Volume Recognition Sequence.
+    // ISO 9660 bridge: descriptors at 16–18, tree in the partition, same file data.
+    let iso = bridge::build(&bridge_nodes(&nodes), &volume_id, PARTITION_START + iso_block, total, now_ms);
+    for (lba, d) in &iso.descriptors {
+        let r = sector(&mut front, *lba);
+        front[r].copy_from_slice(d);
+    }
+    let iso_start = (PARTITION_START + iso_block) as usize * SECTOR;
+    front[iso_start..iso_start + iso.region.len()].copy_from_slice(&iso.region);
+    info!("ISO-Brücke: ISO 9660 + Joliet, {iso_sectors} Sektoren ab {}, {} Namen angepasst", PARTITION_START + iso_block, iso.renamed);
+    warnings.extend(iso.warnings.iter().cloned());
+
+    // UDF Volume Recognition Sequence, right after the ISO terminator.
     for (k, id) in ["BEA01", "NSR02", "TEA01"].iter().enumerate() {
-        let r = sector(&mut front, 16 + k as u32);
+        let r = sector(&mut front, 16 + bridge::DESCRIPTOR_SECTORS + k as u32);
         let s = &mut front[r];
         s[1..6].copy_from_slice(id.as_bytes());
         s[6] = 1;
@@ -425,7 +465,7 @@ pub fn plan(volume_id: &str, entries: &[TreeEntry], now_ms: i64) -> Result<UdfLa
         warn!("Layout: {w}");
     }
     debug!("Layout: Partition {PARTITION_START}+{partition_len}, erste Datei bei {}, Anker 256 und {}", PARTITION_START + first_data_block, total - 1);
-    Ok(UdfLayout { volume_id, total_sectors: total, front, tail_anchor, files, file_count, dir_count, data_bytes, video_ts: video_info, warnings })
+    Ok(UdfLayout { volume_id, total_sectors: total, front, tail_anchor, files, file_count, dir_count, data_bytes, video_ts: video_info, iso_renamed: iso.renamed, warnings })
 }
 
 fn fids(nodes: &[Node], dir: usize, data_block: u32) -> Vec<u8> {

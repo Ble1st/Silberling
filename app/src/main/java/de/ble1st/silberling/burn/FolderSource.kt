@@ -35,6 +35,8 @@ data class FolderPlan(
     val metadataSectors: Long,
     val videoTsFiles: Int?,
     val titleSets: Int?,
+    /** Names the ISO 9660 tree had to shorten/upper-case (Joliet and UDF keep them). */
+    val isoRenamed: Int,
     val warnings: List<String>,
 ) {
     val mib: Double get() = sectors * 2048 / 1048576.0
@@ -44,10 +46,10 @@ data class FolderPlan(
         label = "Ordner „$volumeId“",
         bytes = sectors * 2048,
         sectors = sectors,
-        iso9660 = false,
+        iso9660 = true,
         udf = true,
         volumeId = volumeId,
-        filesystem = if (videoTsFiles != null) "UDF 1.02 (DVD-Video)" else "UDF 1.02",
+        filesystem = if (videoTsFiles != null) "UDF 1.02 + ISO 9660 (DVD-Video)" else "UDF 1.02 + ISO 9660/Joliet",
     )
 
     companion object {
@@ -63,6 +65,7 @@ data class FolderPlan(
                 metadataSectors = o.optLong("metadata_sectors"),
                 videoTsFiles = v?.optInt("files"),
                 titleSets = v?.optInt("title_sets"),
+                isoRenamed = o.optInt("iso_renamed"),
                 warnings = List(w.length()) { w.getString(it) },
             )
         }

@@ -145,10 +145,10 @@ pub fn folder_probe(layout: &crate::udf::build::UdfLayout) -> ImageProbe {
         label: format!("Ordner „{}“", layout.volume_id),
         bytes: layout.total_sectors as u64 * 2048,
         sectors: layout.total_sectors,
-        iso9660: false,
+        iso9660: true,
         udf: true,
         volume_id: Some(layout.volume_id.clone()),
-        filesystem: if layout.video_ts.is_some() { "UDF 1.02 (DVD-Video)".into() } else { "UDF 1.02".into() },
+        filesystem: if layout.video_ts.is_some() { "UDF 1.02 + ISO 9660 (DVD-Video)".into() } else { "UDF 1.02 + ISO 9660/Joliet".into() },
     }
 }
 

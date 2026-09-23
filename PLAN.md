@@ -249,7 +249,7 @@ Gerät ab. Genau diese fünf Punkte:
 
 ### Phase 7/8 – Brennen — siehe `KONZEPT-BRENNEN.md`
 Phase 7 (ISO brennen, Prüfen) ist am Gerät getestet, erster echter Brand am 2026-09-23. Phase 8
-(Ordner als UDF 1.02 brennen) ist umgesetzt am 2026-09-23 und am Gerät getestet: erster Ordner-Brand plus Prüfung bestanden, am PC byte-gleich.
+(Ordner als UDF 1.02 brennen) ist umgesetzt am 2026-09-23 und am Gerät getestet: erster Ordner-Brand plus Prüfung bestanden, am PC byte-gleich. 8.5 (ISO-9660/Joliet-Brücke) ist umgesetzt am selben Tag, noch nicht am Gerät getestet.
 
 ### Datei-Explorer (Tab „Dateien“) — ✅ umgesetzt 2026-09-23, am Gerät getestet am selben Tag mit UDF-CD-R, Auflisten, Speichern und Öffnen (`logs/device-20260923d`). CSS-Sperre und ISO-9660/Joliet-CD am Gerät noch offen.
 - Durchsucht Daten-CDs und -DVDs im Laufwerk oder eine geöffnete ISO-Datei.

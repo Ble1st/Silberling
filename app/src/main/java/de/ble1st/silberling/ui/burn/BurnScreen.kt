@@ -179,7 +179,7 @@ fun BurnScreen() {
 private fun FolderCard(folder: PickedFolder?, enabled: Boolean, onPick: () -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Ordner (wird als UDF-Disc gebrannt)", style = MaterialTheme.typography.titleSmall)
+            Text("Ordner (wird als UDF-Disc mit ISO-9660-Brücke gebrannt)", style = MaterialTheme.typography.titleSmall)
             when {
                 folder == null -> Text(
                     "Noch keiner gewählt. Ein Ordner mit VIDEO_TS darin (oder VIDEO_TS selbst) wird als DVD-Video gebrannt.",
@@ -197,6 +197,10 @@ private fun FolderCard(folder: PickedFolder?, enabled: Boolean, onPick: () -> Un
                         Row("Inhalt", "${p.files} Dateien, ${p.dirs - 1} Unterordner")
                         Row("Größe", "%.1f MiB Daten, Disc %.1f MiB (%d Sektoren)".format(p.dataBytes / 1048576.0, p.mib, p.sectors))
                         p.videoTsFiles?.let { n -> Row("DVD-Video", "VIDEO_TS mit $n Dateien, ${p.titleSets} Titelsätze – in Player-Reihenfolge") }
+                        Row(
+                            "Dateisystem",
+                            "UDF 1.02 + ISO 9660/Joliet" + if (p.isoRenamed > 0) " (für reines ISO 9660 ${p.isoRenamed} Namen gekürzt)" else "",
+                        )
                         p.warnings.forEach { Warning(it) }
                     }
                 }

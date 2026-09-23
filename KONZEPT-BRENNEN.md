@@ -508,7 +508,21 @@ Ohne die kostet jeder Fehlversuch einen Rohling.
 - 8.4 VIDEO_TS-Sonderweg: Erkennen, korrekte Reihenfolge (VIDEO_TS.IFO zuerst), UDF 1.02 erzwingen.
 - 8.5 Optional ISO9660-Brücke.
 
-**Stand 2026-09-23: 8.1–8.4 umgesetzt. 8.5 offen.**
+**Stand 2026-09-23: 8.1–8.5 umgesetzt.**
+
+**8.5 – ISO-9660-Brücke** (`iso9660::bridge`, am Gerät noch nicht getestet):
+- Jeder Ordner-Brand bekommt neben UDF einen ISO-9660- und einen Joliet-Baum auf dieselben Dateidaten.
+  - PVD bei 16, Joliet-SVD bei 17, Terminator bei 18.
+  - UDF-VRS bei 19–21.
+  - Pfadtabellen und Verzeichnisse liegen in der UDF-Partition vor den Dateidaten.
+- Namen im ISO-Baum: Level 2, große Buchstaben, bei Kollision `~1`.
+  - Joliet und UDF behalten die Originalnamen.
+  - Bei VIDEO_TS ändert sich kein Name.
+- Dateien ab 4 GiB bekommen Multi-Extent-Einträge.
+- PC-Gegenprobe:
+  - `udfinfo`: `VRS start=16, blocks=6`, closed.
+  - `7z x -tiso` und `7z x -tudf` liefern beide den Ausgangsordner byte-gleich.
+  - `file` meldet „ISO 9660 CD-ROM filesystem“, `blkid` meldet UDF.
 
 **Am Gerät getestet** (15:27, `logs/device-20260923d`), Testkarte Zeile 1 (Ordner mit gemischten Dateien):
 - Brand: DCIM (4 Dateien, 6,7 MiB, 3680 Sektoren) echt auf CD-R, Tempo nach Wahl des Laufwerks.
