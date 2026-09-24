@@ -1,5 +1,7 @@
 package de.ble1st.silberling.ui.drive
 
+import androidx.compose.ui.res.stringResource
+import de.ble1st.silberling.R
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -62,7 +64,7 @@ fun TestBurnButton(b: BlankInfo, enabled: Boolean) {
     ) {
         Icon(Icons.Filled.Science, contentDescription = null)
         Spacer(Modifier.width(8.dp))
-        Text("Probebrand (Simulation) …")
+        Text(stringResource(R.string.burn_test_button))
     }
     if (!open) return
 
@@ -74,22 +76,21 @@ fun TestBurnButton(b: BlankInfo, enabled: Boolean) {
 
     AlertDialog(
         onDismissRequest = { open = false },
-        title = { Text("Probebrand") },
+        title = { Text(stringResource(R.string.burn_test_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Es wird ein Testmuster „gebrannt“, aber mit ausgeschaltetem Laser (Test-Write). " +
-                        "Der Rohling bleibt leer. Geprüft werden Übertragung, Tempo, Puffer, Abschluss und Strom.",
+                    stringResource(R.string.burn_test_explanation),
                     style = MaterialTheme.typography.bodySmall,
                 )
-                Text("Größe", style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(R.string.burn_size), style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    sizes.forEach { mib -> FilterChip(selected = size == mib, onClick = { size = mib }, label = { Text("$mib MiB") }) }
+                    sizes.forEach { mib -> FilterChip(selected = size == mib, onClick = { size = mib }, label = { Text(stringResource(R.string.burn_size_mib, mib)) }) }
                 }
                 SpeedChooser(b, speed) { speed = it }
                 speed?.let { Text(durationEstimate(b, it, size.toLong()), style = MaterialTheme.typography.bodySmall) }
                 Text(
-                    "Das Laufwerk sollte am Netzteil des Hubs hängen. Der Bildschirm bleibt während des Probebrands an.",
+                    stringResource(R.string.burn_test_power_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -100,9 +101,9 @@ fun TestBurnButton(b: BlankInfo, enabled: Boolean) {
                 SLog.i(TAG, "Probebrand starten: $size MiB, Tempo ${speed ?: "Laufwerkswahl"}")
                 open = false
                 DriveManager.startTestBurn(size, speed)
-            }) { Text("Starten") }
+            }) { Text(stringResource(R.string.burn_start)) }
         },
-        dismissButton = { TextButton(onClick = { open = false }) { Text("Abbrechen") } },
+        dismissButton = { TextButton(onClick = { open = false }) { Text(stringResource(R.string.action_cancel)) } },
     )
 }
 
@@ -110,12 +111,12 @@ fun TestBurnButton(b: BlankInfo, enabled: Boolean) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SpeedChooser(b: BlankInfo, speed: Long?, onChange: (Long?) -> Unit) {
-    Text("Schreibtempo", style = MaterialTheme.typography.labelLarge)
+    Text(stringResource(R.string.burn_write_speed), style = MaterialTheme.typography.labelLarge)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         b.speeds.map { it.kbps }.distinct().sorted().forEach { k ->
             FilterChip(selected = speed == k, onClick = { onChange(k) }, label = { Text("%.1fx".format(k / b.oneXKbps)) })
         }
-        FilterChip(selected = speed == null, onClick = { onChange(null) }, label = { Text("Laufwerk wählt") })
+        FilterChip(selected = speed == null, onClick = { onChange(null) }, label = { Text(stringResource(R.string.burn_speed_drive_choice)) })
     }
 }
 
@@ -123,10 +124,11 @@ fun SpeedChooser(b: BlankInfo, speed: Long?, onChange: (Long?) -> Unit) {
  * How long writing [mib] takes at [kbps]. The drive's kB/s count raw frames; on a CD only 2048
  * of every 2352 bytes are our data (1x = 153.6 kB/s of user data against 176.4 raw).
  */
+@Composable
 fun durationEstimate(b: BlankInfo, kbps: Long, mib: Long): String {
     val userKbps = kbps / b.oneXKbps * (if (b.oneXKbps < 1000) 153.6 else b.oneXKbps)
     val seconds = (mib * 1048576L / (userKbps * 1000)).toLong()
-    return "Dauer beim Schreiben ≈ ${seconds / 60} min ${seconds % 60} s (+ Abschließen)"
+    return stringResource(R.string.burn_duration_estimate, seconds / 60, seconds % 60)
 }
 
 /** Progress while a burn runs, the "Brennbilanz" afterwards. */
@@ -138,7 +140,7 @@ fun BurnCard(run: BurnRun, running: Boolean) {
             Text(run.title, style = MaterialTheme.typography.titleSmall)
             if (running && !run.simulate && run.progress?.phase != "Verify") {
                 Text(
-                    "Echter Brand: Laufwerk nicht bewegen, Kabel nicht anfassen. Ein Abbruch macht einen einmal beschreibbaren Rohling unbrauchbar.",
+                    stringResource(R.string.burn_real_warning),
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -146,10 +148,10 @@ fun BurnCard(run: BurnRun, running: Boolean) {
             run.power?.let { p ->
                 if (!p.external) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                        Icon(Icons.Filled.Warning, contentDescription = stringResource(R.string.cd_warning), tint = MaterialTheme.colorScheme.error)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            "Das Laufwerk scheint aus dem Handyakku versorgt zu werden – Netzteil des Hubs prüfen.",
+                            stringResource(R.string.burn_power_battery_warning),
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
                         )
@@ -162,15 +164,15 @@ fun BurnCard(run: BurnRun, running: Boolean) {
                 report != null -> ReportView(report, run.simulate)
                 run.error != null -> Text(run.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 p == null -> {
-                    Text("Rohling wird geprüft, Schreibparameter werden gesetzt …", style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.burn_preparing), style = MaterialTheme.typography.bodySmall)
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
                 p.countsSectors -> {
-                    if (p.phase == "Verify") Text("Disc wird zurückgelesen und mit dem Image verglichen", style = MaterialTheme.typography.bodySmall)
+                    if (p.phase == "Verify") Text(stringResource(R.string.burn_verifying), style = MaterialTheme.typography.bodySmall)
                     LinearProgressIndicator(progress = { p.fraction }, modifier = Modifier.fillMaxWidth())
                     Text(
-                        "${p.doneMib} / ${p.totalMib} MiB (%.0f %%), %.2f MiB/s".format(p.fraction * 100, p.rateKbps * 1000 / 1048576.0) +
-                            (p.bufferPercent?.let { ", Laufwerkspuffer $it %" } ?: ""),
+                        stringResource(R.string.burn_progress, p.doneMib, p.totalMib, "%.0f".format(p.fraction * 100), "%.2f".format(p.rateKbps * 1000 / 1048576.0)) +
+                            (p.bufferPercent?.let { stringResource(R.string.burn_progress_buffer, it) } ?: ""),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -183,10 +185,10 @@ fun BurnCard(run: BurnRun, running: Boolean) {
             }
             if (running) {
                 OutlinedButton(onClick = DriveManager::cancelBurn, enabled = !run.cancelRequested, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (run.cancelRequested) "Wird abgebrochen …" else "Abbrechen")
+                    Text(if (run.cancelRequested) stringResource(R.string.files_cancelling) else stringResource(R.string.action_cancel))
                 }
             } else {
-                TextButton(onClick = DriveManager::dismissBurn) { Text("Schließen") }
+                TextButton(onClick = DriveManager::dismissBurn) { Text(stringResource(R.string.action_close)) }
             }
         }
     }
@@ -201,28 +203,28 @@ private fun ReportView(r: de.ble1st.silberling.usb.BurnReport, simulate: Boolean
         Spacer(Modifier.width(8.dp))
         Text(
             when {
-                ok && simulate -> "Simulation durchgelaufen – der Rohling ist weiterhin leer."
-                ok -> "Gebrannt und abgeschlossen."
-                else -> r.error ?: "Brand fehlgeschlagen"
+                ok && simulate -> stringResource(R.string.burn_result_simulated)
+                ok -> stringResource(R.string.burn_result_ok)
+                else -> r.error ?: stringResource(R.string.burn_result_failed)
             },
             color = color,
             style = MaterialTheme.typography.bodyMedium,
         )
     }
     val rows = buildList {
-        add("Medium" to r.profile)
-        add("Quelle" to r.image)
-        add("Sektoren" to "${r.writtenSectors} von ${r.writeSectors}")
-        add("Dauer" to "%.1f s, davon Schreiben %.1f s".format(r.durationMs / 1000.0, r.writeMs / 1000.0))
+        add(stringResource(R.string.burn_row_medium) to r.profile)
+        add(stringResource(R.string.burn_row_source) to r.image)
+        add(stringResource(R.string.burn_row_sectors) to stringResource(R.string.burn_sectors_value, r.writtenSectors, r.writeSectors))
+        add(stringResource(R.string.burn_row_duration) to stringResource(R.string.burn_duration_value, "%.1f".format(r.durationMs / 1000.0), "%.1f".format(r.writeMs / 1000.0)))
         val mibs = { kbps: Long -> "%.2f MiB/s".format(kbps * 1000 / 1048576.0) }
         add(
-            "Rate" to (r.steadyKbps?.let { "${mibs(it)} nach dem Anlauf, " } ?: "") + "Mittel ${mibs(r.meanKbps)}" +
-                (r.minKbps?.let { ", Minimum ${mibs(it)}" } ?: ""),
+            stringResource(R.string.burn_row_rate) to (r.steadyKbps?.let { stringResource(R.string.burn_rate_steady, mibs(it)) } ?: "") + stringResource(R.string.burn_rate_mean, mibs(r.meanKbps)) +
+                (r.minKbps?.let { stringResource(R.string.burn_rate_min, mibs(it)) } ?: ""),
         )
-        r.rampUpMs?.let { add("Anlauf" to "%.1f s (Laufwerk dreht hoch, kalibriert den Laser)".format(it / 1000.0)) }
-        add("Tempo-Vorgabe" to (r.writeKbps?.let { "$it kB/s" } ?: "Laufwerkswahl"))
-        r.bufferMinPercent?.let { add("Puffer-Tiefstand" to "$it %") }
-        r.errorCode?.let { add("Fehlerart" to it) }
+        r.rampUpMs?.let { add(stringResource(R.string.burn_row_ramp_up) to stringResource(R.string.burn_ramp_up_value, "%.1f".format(it / 1000.0))) }
+        add(stringResource(R.string.burn_row_speed) to (r.writeKbps?.let { stringResource(R.string.burn_kbps, it) } ?: stringResource(R.string.burn_speed_drive_choice_short)))
+        r.bufferMinPercent?.let { add(stringResource(R.string.burn_row_buffer_min) to stringResource(R.string.burn_percent, it)) }
+        r.errorCode?.let { add(stringResource(R.string.burn_row_error_code) to it) }
     }
     r.verify?.let { v ->
         val vColor = if (v.passed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
@@ -232,20 +234,19 @@ private fun ReportView(r: de.ble1st.silberling.usb.BurnReport, simulate: Boolean
             Text(v.text, color = vColor, style = MaterialTheme.typography.bodyMedium)
         }
         if (v.compared > 0) {
-            Text("Prüfen: %.1f s, %.2f MiB/s".format(v.ms / 1000.0, v.meanKbps * 1000 / 1048576.0), style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.burn_verify_stats, "%.1f".format(v.ms / 1000.0), "%.2f".format(v.meanKbps * 1000 / 1048576.0)), style = MaterialTheme.typography.bodySmall)
         }
     }
     if (ok && simulate) {
         Text(
-            "Hinweis: Dieses Laufwerk kann danach eine Scheinspur zeigen – die Disc wirkt dann beschrieben, ist aber unlesbar. " +
-                "Einmal kurz vom Strom trennen, dann ist der Rohling wieder leer.",
+            stringResource(R.string.burn_phantom_track_hint),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
     rows.forEach { (k, v) ->
         Row {
-            Text("$k: ", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+            Text(stringResource(R.string.label_colon, k), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
             Text(v, style = MaterialTheme.typography.bodySmall)
         }
     }

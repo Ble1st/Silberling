@@ -1,5 +1,9 @@
 package de.ble1st.silberling.ui.burn
 
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.res.stringResource
+import de.ble1st.silberling.R
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -92,7 +96,7 @@ fun BurnScreen() {
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = { TopAppBar(title = { Text("Brennen") }) },
+        topBar = { TopAppBar(title = { Text(stringResource(R.string.nav_burn)) }) },
     ) { padding ->
         Column(
             Modifier
@@ -103,7 +107,7 @@ fun BurnScreen() {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                "Gebrannt wird, was du mitbringst – eine Image-Datei (ISO) oder ein Ordner. Keine Kopie einer Disc.",
+                stringResource(R.string.burnscreen_intro),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -113,11 +117,11 @@ fun BurnScreen() {
                 FilterChip(selected = !folderMode, onClick = {
                     SLog.i(TAG, "Quelle: Image-Datei")
                     folderMode = false
-                }, enabled = !burning, label = { Text("Image-Datei") })
+                }, enabled = !burning, label = { Text(stringResource(R.string.burnscreen_source_image)) })
                 FilterChip(selected = folderMode, onClick = {
                     SLog.i(TAG, "Quelle: Ordner")
                     folderMode = true
-                }, enabled = !burning, label = { Text("Ordner") })
+                }, enabled = !burning, label = { Text(stringResource(R.string.burnscreen_source_folder)) })
             }
             if (folderMode) {
                 FolderCard(folder, enabled = !burning) {
@@ -132,7 +136,7 @@ fun BurnScreen() {
                 }
             }
             if (c == null) {
-                Text("Kein Laufwerk verbunden – Laufwerk über den Hub mit Netzteil anschließen.", style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.burnscreen_no_drive), style = MaterialTheme.typography.bodyMedium)
                 return@Column
             }
             OutlinedButton(
@@ -145,9 +149,9 @@ fun BurnScreen() {
             ) {
                 Icon(Icons.Filled.LocalFireDepartment, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text(if (c.blank == null) "Rohling prüfen" else "Rohling erneut prüfen")
+                Text(if (c.blank == null) stringResource(R.string.burnscreen_inspect) else stringResource(R.string.burnscreen_inspect_again))
             }
-            if (c.busy != null && !burning) Text("${c.busy} …", style = MaterialTheme.typography.bodySmall)
+            if (c.busy != null && !burning) Text(stringResource(R.string.busy_ellipsis, c.busy), style = MaterialTheme.typography.bodySmall)
             c.blank?.let { BlankCard(it) }
             c.blankError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             val blank = c.blank
@@ -179,27 +183,27 @@ fun BurnScreen() {
 private fun FolderCard(folder: PickedFolder?, enabled: Boolean, onPick: () -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Ordner (wird als UDF-Disc mit ISO-9660-Brücke gebrannt)", style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.burnscreen_folder_title), style = MaterialTheme.typography.titleSmall)
             when {
                 folder == null -> Text(
-                    "Noch keiner gewählt. Ein Ordner mit VIDEO_TS darin (oder VIDEO_TS selbst) wird als DVD-Video gebrannt.",
+                    stringResource(R.string.burnscreen_folder_none),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 else -> {
-                    Row("Ordner", folder.name)
+                    Row(stringResource(R.string.burnscreen_source_folder), folder.name)
                     if (folder.scanning) {
-                        Text("Wird durchsucht … ${if (folder.found > 0) "${folder.found} Einträge" else ""}", style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(R.string.burnscreen_scanning) + if (folder.found > 0) stringResource(R.string.burnscreen_scanning_found, folder.found) else "", style = MaterialTheme.typography.bodySmall)
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
                     folder.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                     VolumeField(folder.volumeId, enabled && !folder.scanning)
                     folder.plan?.let { p ->
-                        Row("Inhalt", "${p.files} Dateien, ${p.dirs - 1} Unterordner")
-                        Row("Größe", "%.1f MiB Daten, Disc %.1f MiB (%d Sektoren)".format(p.dataBytes / 1048576.0, p.mib, p.sectors))
-                        p.videoTsFiles?.let { n -> Row("DVD-Video", "VIDEO_TS mit $n Dateien, ${p.titleSets} Titelsätze – in Player-Reihenfolge") }
+                        Row(stringResource(R.string.burnscreen_row_content), stringResource(R.string.burnscreen_content_value, p.files, p.dirs - 1))
+                        Row(stringResource(R.string.burn_size), stringResource(R.string.burnscreen_folder_size_value, "%.1f".format(p.dataBytes / 1048576.0), "%.1f".format(p.mib), p.sectors))
+                        p.videoTsFiles?.let { n -> Row(stringResource(R.string.burnscreen_row_dvd_video), stringResource(R.string.burnscreen_dvd_video_value, n, p.titleSets?.toString() ?: "?")) }
                         Row(
-                            "Dateisystem",
-                            "UDF 1.02 + ISO 9660/Joliet" + if (p.isoRenamed > 0) " (für reines ISO 9660 ${p.isoRenamed} Namen gekürzt)" else "",
+                            stringResource(R.string.burnscreen_row_filesystem),
+                            "UDF 1.02 + ISO 9660/Joliet" + if (p.isoRenamed > 0) stringResource(R.string.burnscreen_iso_renamed, p.isoRenamed) else "",
                         )
                         p.warnings.forEach { Warning(it) }
                     }
@@ -208,7 +212,7 @@ private fun FolderCard(folder: PickedFolder?, enabled: Boolean, onPick: () -> Un
             OutlinedButton(onClick = onPick, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Filled.Folder, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text(if (folder == null) "Ordner wählen …" else "Anderen Ordner wählen …")
+                Text(if (folder == null) stringResource(R.string.burnscreen_pick_folder) else stringResource(R.string.burnscreen_pick_other_folder))
             }
         }
     }
@@ -228,7 +232,7 @@ private fun VolumeField(current: String, enabled: Boolean) {
         onValueChange = { text = it.take(30) },
         enabled = enabled,
         singleLine = true,
-        label = { Text("Name der Disc") },
+        label = { Text(stringResource(R.string.burnscreen_volume_name)) },
         modifier = Modifier.fillMaxWidth(),
     )
 }
@@ -237,20 +241,20 @@ private fun VolumeField(current: String, enabled: Boolean) {
 private fun ImageCard(picked: PickedImage?, enabled: Boolean, onPick: () -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Image-Datei", style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.burnscreen_source_image), style = MaterialTheme.typography.titleSmall)
             when {
-                picked == null -> Text("Noch keine gewählt.", style = MaterialTheme.typography.bodySmall)
+                picked == null -> Text(stringResource(R.string.burnscreen_image_none), style = MaterialTheme.typography.bodySmall)
                 picked.probing -> {
-                    Text("„${picked.label}“ wird geprüft …", style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.burnscreen_image_probing, picked.label), style = MaterialTheme.typography.bodySmall)
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
-                picked.error != null -> Text("„${picked.label}“: ${picked.error}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                picked.error != null -> Text(stringResource(R.string.burnscreen_image_error, picked.label, picked.error), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 picked.probe != null -> ProbeRows(picked.probe)
             }
             OutlinedButton(onClick = onPick, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Filled.FolderOpen, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text(if (picked == null) "Image-Datei wählen …" else "Andere Datei wählen …")
+                Text(if (picked == null) stringResource(R.string.burnscreen_pick_image) else stringResource(R.string.burnscreen_pick_other_image))
             }
         }
     }
@@ -258,19 +262,19 @@ private fun ImageCard(picked: PickedImage?, enabled: Boolean, onPick: () -> Unit
 
 @Composable
 private fun ProbeRows(p: ImageProbe) {
-    Row("Datei", p.label)
-    Row("Größe", "%.1f MiB (%d Sektoren)".format(p.mib, p.sectors))
-    Row("Dateisystem", p.filesystem)
-    p.volumeId?.let { Row("Volume", it) }
+    Row(stringResource(R.string.listing_col_file), p.label)
+    Row(stringResource(R.string.burn_size), stringResource(R.string.burnscreen_image_size_value, "%.1f".format(p.mib), p.sectors))
+    Row(stringResource(R.string.burnscreen_row_filesystem), p.filesystem)
+    p.volumeId?.let { Row(stringResource(R.string.burnscreen_row_volume), it) }
     if (!p.recognised) {
-        Warning("Kein Disc-Image erkannt – echtes Brennen ist gesperrt, nur eine Simulation ist möglich.")
+        Warning(stringResource(R.string.burnscreen_not_recognised))
     }
 }
 
 @Composable
 private fun Row(k: String, v: String) {
     androidx.compose.foundation.layout.Row {
-        Text("$k: ", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+        Text(stringResource(R.string.label_colon, k), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
         Text(v, style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -278,7 +282,7 @@ private fun Row(k: String, v: String) {
 @Composable
 private fun Warning(text: String) {
     androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+        Icon(Icons.Filled.Warning, contentDescription = stringResource(R.string.cd_warning), tint = MaterialTheme.colorScheme.error)
         Spacer(Modifier.width(8.dp))
         Text(text, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     }
@@ -312,69 +316,81 @@ private fun BurnOptions(probe: ImageProbe, b: BlankInfo, enabled: Boolean, onSta
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Brennen", style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.nav_burn), style = MaterialTheme.typography.titleSmall)
             when {
                 !b.burnable -> {
-                    Warning("Auf dieses Medium kann nicht gebrannt werden: ${b.verdict}")
+                    Warning(stringResource(R.string.burnscreen_not_burnable, b.verdict))
                     return@Column
                 }
                 !fits -> {
-                    Warning("Passt nicht: $mib MiB nötig, frei sind ${free!! * 2048 / 1048576} MiB.")
+                    Warning(stringResource(R.string.burnscreen_does_not_fit, mib, free!! * 2048 / 1048576))
                     return@Column
                 }
                 mustSimulate && !b.canSimulate -> {
-                    Warning("Die Datei ist kein erkanntes Disc-Image, und ${b.profileName} kann nicht simulieren – hier gibt es nichts zu tun.")
+                    Warning(stringResource(R.string.burnscreen_nothing_to_do, b.profileName))
                     return@Column
                 }
             }
-            free?.let { Text("Belegt $mib von ${it * 2048 / 1048576} MiB freiem Platz.", style = MaterialTheme.typography.bodySmall) }
+            free?.let { Text(stringResource(R.string.burnscreen_usage, mib, it * 2048 / 1048576), style = MaterialTheme.typography.bodySmall) }
             SpeedChooser(b, speed) { speed = it }
             speed?.let { Text(durationEstimate(b, it, mib), style = MaterialTheme.typography.bodySmall) }
-            androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.foundation.layout.Row(
+                // Ganze Zeile schaltbar (größere Trefferfläche, TalkBack liest Titel + Zustand zusammen).
+                Modifier.toggleable(
+                    value = simulate,
+                    enabled = b.canSimulate && !mustSimulate,
+                    role = Role.Switch,
+                    onValueChange = {
+                        SLog.i(TAG, "Schalter Simulation: $it")
+                        simulate = it
+                    },
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Simulation (Laser aus)", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.burnscreen_simulation), style = MaterialTheme.typography.bodyMedium)
                     Text(
                         when {
-                            !b.canSimulate -> "${b.profileName} kann nicht simulieren."
-                            mustSimulate -> "Nur Simulation – die Datei ist kein erkanntes Disc-Image."
-                            simulate -> "Alles läuft wie echt, der Rohling bleibt leer."
-                            else -> "Aus: es wird wirklich gebrannt."
+                            !b.canSimulate -> stringResource(R.string.burnscreen_cannot_simulate, b.profileName)
+                            mustSimulate -> stringResource(R.string.burnscreen_simulate_only)
+                            simulate -> stringResource(R.string.burnscreen_simulate_on)
+                            else -> stringResource(R.string.burnscreen_simulate_off)
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(
-                    checked = simulate,
-                    onCheckedChange = {
-                        SLog.i(TAG, "Schalter Simulation: $it")
-                        simulate = it
-                    },
-                    enabled = b.canSimulate && !mustSimulate,
-                )
+                Switch(checked = simulate, onCheckedChange = null, enabled = b.canSimulate && !mustSimulate)
             }
             if (!simulate) {
-                androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.foundation.layout.Row(
+                    Modifier.toggleable(
+                        value = verify,
+                        role = Role.Switch,
+                        onValueChange = {
+                            SLog.i(TAG, "Schalter Prüfen: $it")
+                            verify = it
+                        },
+                    ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Column(Modifier.weight(1f)) {
-                        Text("Danach prüfen", style = MaterialTheme.typography.bodyMedium)
+                        Text(stringResource(R.string.burnscreen_verify), style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            if (verify) "Die Disc wird zurückgelesen und mit der Datei verglichen (dauert etwa so lange wie das Brennen)."
-                            else "Aus: ob die Disc lesbar ist, zeigt sich erst beim Benutzen.",
+                            if (verify) stringResource(R.string.burnscreen_verify_on)
+                            else stringResource(R.string.burnscreen_verify_off),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Switch(checked = verify, onCheckedChange = {
-                        SLog.i(TAG, "Schalter Prüfen: $it")
-                        verify = it
-                    })
+                    Switch(checked = verify, onCheckedChange = null)
                 }
             }
             if (!simulate && b.erasable && b.discStatus != null && b.discStatus != "leer") {
-                Warning("Der Rohling ist nicht leer (${b.discStatus}) – sein Inhalt wird überschrieben.")
+                Warning(stringResource(R.string.burnscreen_not_empty, b.discStatus))
             }
             Text(
-                "Das Laufwerk sollte am Netzteil des Hubs hängen. Während des Brennens bleibt der Bildschirm an; im Hintergrund läuft es mit Benachrichtigung weiter.",
+                stringResource(R.string.burnscreen_power_hint),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -385,7 +401,7 @@ private fun BurnOptions(probe: ImageProbe, b: BlankInfo, enabled: Boolean, onSta
                 }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Filled.Science, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Simulation starten")
+                    Text(stringResource(R.string.burnscreen_start_simulation))
                 }
             } else {
                 Button(
@@ -399,7 +415,7 @@ private fun BurnOptions(probe: ImageProbe, b: BlankInfo, enabled: Boolean, onSta
                 ) {
                     Icon(Icons.Filled.LocalFireDepartment, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Brennen …")
+                    Text(stringResource(R.string.burnscreen_burn_button))
                 }
             }
         }
@@ -411,13 +427,17 @@ private fun BurnOptions(probe: ImageProbe, b: BlankInfo, enabled: Boolean, onSta
                 SLog.i(TAG, "Brand-Bestätigung verworfen")
                 confirm = false
             },
-            title = { Text("Wirklich brennen?") },
+            title = { Text(stringResource(R.string.burnscreen_confirm_title)) },
             text = {
                 Text(
-                    "„${probe.label}“ ($mib MiB) wird auf die ${b.profileName} gebrannt, " +
-                        "Tempo ${speed?.let { "%.1fx".format(it / b.oneXKbps) } ?: "nach Wahl des Laufwerks"}. " +
-                        (if (b.erasable) "Der bisherige Inhalt geht verloren. " else "Der Rohling ist danach abgeschlossen und nicht mehr beschreibbar. ") +
-                        "Ein Abbruch oder Stromausfall mittendrin macht ihn unbrauchbar.",
+                    stringResource(
+                        R.string.burnscreen_confirm_body,
+                        probe.label,
+                        mib,
+                        b.profileName,
+                        speed?.let { "%.1fx".format(it / b.oneXKbps) } ?: stringResource(R.string.burnscreen_speed_drive_choice_long),
+                    ) + " " + stringResource(if (b.erasable) R.string.burnscreen_confirm_erasable else R.string.burnscreen_confirm_write_once) +
+                        " " + stringResource(R.string.burnscreen_confirm_abort),
                 )
             },
             confirmButton = {
@@ -425,13 +445,13 @@ private fun BurnOptions(probe: ImageProbe, b: BlankInfo, enabled: Boolean, onSta
                     SLog.w(TAG, "Echter Brand bestätigt: „${probe.label}“, ${b.profileName}, Tempo ${speed ?: "Laufwerkswahl"}")
                     confirm = false
                     start()
-                }) { Text("Brennen") }
+                }) { Text(stringResource(R.string.nav_burn)) }
             },
             dismissButton = {
                 TextButton(onClick = {
                     SLog.i(TAG, "Brand-Bestätigung: Abbrechen")
                     confirm = false
-                }) { Text("Abbrechen") }
+                }) { Text(stringResource(R.string.action_cancel)) }
             },
         )
     }

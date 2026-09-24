@@ -2,20 +2,22 @@ package de.ble1st.silberling.player
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.annotation.StringRes
 import androidx.core.content.edit
+import de.ble1st.silberling.R
 import de.ble1st.silberling.log.SLog
 
 /** A language choice for dvdnav's player registers; [code] "" = keep the disc's default. */
-data class Language(val code: String, val label: String)
+data class Language(val code: String, @StringRes val label: Int)
 
 val LANGUAGES = listOf(
-    Language("", "Disc-Vorgabe"),
-    Language("de", "Deutsch"),
-    Language("en", "Englisch"),
-    Language("fr", "Französisch"),
-    Language("es", "Spanisch"),
-    Language("it", "Italienisch"),
-    Language("nl", "Niederländisch"),
+    Language("", R.string.lang_disc_default),
+    Language("de", R.string.lang_de),
+    Language("en", R.string.lang_en),
+    Language("fr", R.string.lang_fr),
+    Language("es", R.string.lang_es),
+    Language("it", R.string.lang_it),
+    Language("nl", R.string.lang_nl),
 )
 
 /** Where a disc was left: title (1-based, never the menu), time within it, chapter for display. */

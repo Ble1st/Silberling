@@ -1,5 +1,8 @@
 package de.ble1st.silberling.ui.files
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.res.stringResource
+import de.ble1st.silberling.R
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -133,10 +136,10 @@ fun FilesScreen() {
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
-                title = { Text("Dateien") },
+                title = { Text(stringResource(R.string.files_title)) },
                 actions = {
                     IconButton(onClick = { FileExplorer.refresh("Knopf") }, enabled = !s.loading && !exporting) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Neu einlesen")
+                        Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.files_refresh))
                     }
                 },
             )
@@ -149,7 +152,16 @@ fun FilesScreen() {
                         selected = s.source == src,
                         onClick = { FileExplorer.selectSource(src) },
                         enabled = !exporting,
-                        label = { Text(src.label) },
+                        label = {
+                            Text(
+                                stringResource(
+                                    when (src) {
+                                        ExplorerSource.DRIVE -> R.string.files_source_drive
+                                        ExplorerSource.ISO -> R.string.files_source_iso
+                                    },
+                                ),
+                            )
+                        },
                     )
                 }
             }
@@ -159,7 +171,7 @@ fun FilesScreen() {
             if (s.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             s.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             if (s.info != null && !s.loading && s.entries.isEmpty() && s.error == null) {
-                Text("Ordner ist leer.", style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.files_empty_folder), style = MaterialTheme.typography.bodySmall)
             }
             LazyColumn(Modifier.weight(1f)) {
                 items(s.entries, key = { it.name }) { e ->
@@ -179,10 +191,10 @@ fun FilesScreen() {
             title = { Text(e.name) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("${formatSize(e.size)} (${e.size} B)")
-                    Text("Geändert: ${e.modified}")
-                    e.lba?.let { Text("Auf der Disc ab Sektor $it", style = MaterialTheme.typography.bodySmall) }
-                    if (e.hidden) Text("Versteckte Datei", style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.files_size_exact, formatSize(e.size), e.size))
+                    Text(stringResource(R.string.files_modified, e.modified))
+                    e.lba?.let { Text(stringResource(R.string.files_lba, it), style = MaterialTheme.typography.bodySmall) }
+                    if (e.hidden) Text(stringResource(R.string.files_hidden), style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = {
@@ -190,13 +202,13 @@ fun FilesScreen() {
                     chosen = null
                     saving = e
                     saveAs.launch(e.name to FileExplorer.mimeOf(e.name))
-                }) { Text("Speichern unter …") }
+                }) { Text(stringResource(R.string.files_save_as)) }
             },
             dismissButton = {
                 TextButton(onClick = {
                     chosen = null
                     FileExplorer.open(e)
-                }) { Text("Öffnen") }
+                }) { Text(stringResource(R.string.files_open)) }
             },
         )
     }
@@ -207,30 +219,30 @@ private fun SourceLine(s: ExplorerState, c: DriveState.Connected?, discReady: Bo
     val small = MaterialTheme.typography.bodySmall
     when (s.source) {
         ExplorerSource.DRIVE -> when {
-            c == null -> Text("Kein Laufwerk verbunden.", style = small)
-            c.busy == DriveManager.BURN_BUSY -> Text("Das Laufwerk brennt gerade.", style = small)
-            !discReady -> Text("Keine lesbare Disc im Laufwerk (${c.status?.readiness ?: "Status unbekannt"}).", style = small)
+            c == null -> Text(stringResource(R.string.files_no_drive), style = small)
+            c.busy == DriveManager.BURN_BUSY -> Text(stringResource(R.string.files_drive_burning), style = small)
+            !discReady -> Text(stringResource(R.string.files_no_disc, c.status?.readiness ?: stringResource(R.string.files_status_unknown)), style = small)
             else -> Unit
         }
         ExplorerSource.ISO -> Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(isoLabel?.let { "„$it“" } ?: "Keine ISO-Datei offen.", style = small, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(isoLabel?.let { "„$it“" } ?: stringResource(R.string.files_no_iso), style = small, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             OutlinedButton(onClick = onPickIso) {
                 Icon(Icons.Filled.FolderOpen, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
-                Text(if (isoLabel == null) "ISO wählen" else "Andere")
+                Text(if (isoLabel == null) stringResource(R.string.files_pick_iso) else stringResource(R.string.files_pick_other_iso))
             }
         }
     }
     s.info?.let { i ->
         val also = if (i.also.isEmpty()) "" else " · " + i.also.joinToString(" · ")
-        Text("${i.filesystem} · „${i.volumeId.ifEmpty { "ohne Namen" }}“ · ${formatSize(i.sectors * 2048)}$also", style = small, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(R.string.files_volume_info, i.filesystem, i.volumeId.ifEmpty { stringResource(R.string.files_volume_unnamed) }, formatSize(i.sectors * 2048)) + also, style = small, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
 private fun Breadcrumbs(s: ExplorerState) {
     Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-        val names = listOf(s.info?.volumeId?.ifEmpty { null } ?: "Disc") + s.path
+        val names = listOf(s.info?.volumeId?.ifEmpty { null } ?: stringResource(R.string.files_disc)) + s.path
         names.forEachIndexed { depth, name ->
             if (depth > 0) Icon(Icons.Filled.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp))
             TextButton(onClick = { FileExplorer.goTo(depth) }, enabled = depth < s.path.size && !s.loading) {
@@ -243,7 +255,13 @@ private fun Breadcrumbs(s: ExplorerState) {
 @Composable
 private fun EntryRow(e: FsEntry, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
+        Modifier.fillMaxWidth()
+            .clickable(
+                onClickLabel = stringResource(if (e.isDir) R.string.files_open_folder else R.string.files_file_options),
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
@@ -267,31 +285,31 @@ private fun ExportCard(run: ExportRun) {
     val colors = if (failed) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer) else CardDefaults.cardColors()
     Card(Modifier.fillMaxWidth(), colors = colors) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val verb = if (run.target == ExportTarget.OPEN) "Öffnen" else "Speichern"
+            val verb = stringResource(if (run.target == ExportTarget.OPEN) R.string.files_open else R.string.files_save)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (css) Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                if (css) Icon(Icons.Filled.Lock, contentDescription = stringResource(R.string.files_css_protected), modifier = Modifier.size(18.dp))
                 if (css) Spacer(Modifier.width(6.dp))
-                Text("$verb: ${run.name}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(stringResource(R.string.files_export_title, verb, run.name), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (run.running) {
                 val p = run.progress
                 if (p == null) LinearProgressIndicator(Modifier.fillMaxWidth()) else LinearProgressIndicator(progress = { p.fraction }, modifier = Modifier.fillMaxWidth())
                 p?.let {
                     Text(
-                        "${formatSize(it.done)} von ${formatSize(it.total)}" + (if (it.unreadable > 0) " · ${it.unreadable} Sektoren unlesbar" else ""),
+                        stringResource(R.string.files_progress, formatSize(it.done), formatSize(it.total)) + (if (it.unreadable > 0) stringResource(R.string.files_unreadable, it.unreadable) else ""),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
                 TextButton(onClick = FileExplorer::cancelExport, enabled = !run.cancelRequested) {
-                    Text(if (run.cancelRequested) "Wird abgebrochen …" else "Abbrechen")
+                    Text(if (run.cancelRequested) stringResource(R.string.files_cancelling) else stringResource(R.string.action_cancel))
                 }
             } else {
                 run.report?.let { r ->
                     Text(r.text, style = MaterialTheme.typography.bodySmall)
-                    if (r.complete) Text("${formatSize(r.bytes)} in ${r.ms / 1000.0} s, ${r.meanKbps} kB/s", style = MaterialTheme.typography.bodySmall)
+                    if (r.complete) Text(stringResource(R.string.files_export_stats, formatSize(r.bytes), (r.ms / 1000.0).toString(), r.meanKbps.toString()), style = MaterialTheme.typography.bodySmall)
                 }
                 run.error?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                TextButton(onClick = FileExplorer::dismissExport) { Text("OK") }
+                TextButton(onClick = FileExplorer::dismissExport) { Text(stringResource(R.string.action_ok)) }
             }
         }
     }

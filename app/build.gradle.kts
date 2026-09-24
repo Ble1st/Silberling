@@ -59,8 +59,9 @@ abstract class CargoNdkTask : DefaultTask() {
 
 // Release-Signing wird NICHT im Repo abgelegt. Die Werte kommen wahlweise aus
 // Umgebungsvariablen oder aus einer lokalen, nicht versionierten keystore.properties-Datei
-// neben diesem build.gradle.kts. Fehlen sie, fällt der Release-Build auf die Debug-Signatur
-// zurück, damit `assembleRelease` auch ohne Secrets lokal lauffähig bleibt.
+// neben diesem build.gradle.kts. Fehlen sie, bricht jeder Release-Build ab (checkReleaseSigning):
+// ein still mit dem Debug-Key signiertes Release wäre entweder nicht als Update installierbar
+// oder machte den Debug-Key zur echten App-Identität. Debug-Builds brauchen keine Secrets.
 val keystorePropertiesFile = rootProject.file("app/keystore.properties")
 val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile.exists()) {
@@ -121,10 +122,8 @@ android {
             optimization {
                 enable = true
             }
-            signingConfig = if (hasReleaseSigningSecrets) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            if (hasReleaseSigningSecrets) {
+                signingConfig = signingConfigs.getByName("release")
             }
         }
     }
@@ -134,6 +133,8 @@ android {
     }
     buildFeatures {
         compose = true
+        // BuildConfig.DEBUG blendet die Absturz-Tests im Logs-Tab zur Compile-Zeit aus Release-Builds aus.
+        buildConfig = true
     }
     packaging {
         resources {
@@ -145,6 +146,21 @@ android {
         }
     }
 }
+
+/** Lässt jeden Release-Build scheitern, solange die Signing-Secrets fehlen (siehe oben). */
+val checkReleaseSigning = tasks.register("checkReleaseSigning") {
+    val secretsPresent = hasReleaseSigningSecrets
+    doLast {
+        if (!secretsPresent) {
+            throw GradleException(
+                "Release-Signing fehlt: SILBERLING_KEYSTORE_PATH/_PASSWORD, SILBERLING_KEY_ALIAS/_PASSWORD " +
+                    "als Umgebungsvariablen oder in app/keystore.properties setzen. " +
+                    "Kein Rückfall auf die Debug-Signatur."
+            )
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(checkReleaseSigning) }
 
 androidComponents {
     onVariants { variant ->

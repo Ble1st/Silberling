@@ -1,5 +1,8 @@
 package de.ble1st.silberling.ui.logs
 
+import de.ble1st.silberling.R
+import androidx.annotation.StringRes
+import de.ble1st.silberling.BuildConfig
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -39,10 +42,10 @@ data class LogFilter(val minLevel: LogLevel = LogLevel.TRACE, val module: String
 
 data class LogFileInfo(val file: File, val sizeBytes: Long, val isCurrent: Boolean)
 
-enum class CrashTest(val label: String, val explanation: String) {
-    KOTLIN("Kotlin-Absturz", "Wirft eine Exception auf dem Main-Thread. Erwartet: UNCAUGHT EXCEPTION im Log, beim nächsten Start Prozessende CRASH."),
-    RUST_PANIC("Rust-Panic", "Löst einen Panic in Rust aus. Erwartet: RUST PANIC mit Backtrace und FATAL SIGNAL 6 im Log, beim nächsten Start CRASH_NATIVE mit Tombstone."),
-    NATIVE_SEGFAULT("Nativer Absturz (SIGSEGV)", "Schreibt auf eine ungültige Adresse. Erwartet: FATAL SIGNAL 11 im Log, beim nächsten Start CRASH_NATIVE mit Tombstone."),
+enum class CrashTest(@param:StringRes val label: Int, @param:StringRes val explanation: Int) {
+    KOTLIN(R.string.crash_kotlin_label, R.string.crash_kotlin_explanation),
+    RUST_PANIC(R.string.crash_rust_label, R.string.crash_rust_explanation),
+    NATIVE_SEGFAULT(R.string.crash_segv_label, R.string.crash_segv_explanation),
 }
 
 class LogsViewModel : ViewModel() {
@@ -113,6 +116,10 @@ class LogsViewModel : ViewModel() {
     suspend fun exportZip(context: Context): File = withContext(Dispatchers.IO) { LogExporter.createZip(context) }
 
     fun crash(test: CrashTest) {
+        if (!BuildConfig.DEBUG) {
+            SLog.w(TAG, "Absturz-Test $test in Release-Build ignoriert")
+            return
+        }
         SLog.w(TAG, "Absturz-Test bestätigt: $test")
         LogSystem.flush()
         when (test) {

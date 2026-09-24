@@ -1,6 +1,11 @@
 package de.ble1st.silberling.ui.logs
 
-import android.content.pm.ApplicationInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.res.stringResource
+import de.ble1st.silberling.R
+import de.ble1st.silberling.BuildConfig
 import android.widget.Toast
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -38,7 +43,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,14 +70,16 @@ import java.io.File
 @Composable
 fun LogsScreen(vm: LogsViewModel = viewModel()) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
-    val lines by vm.visibleLines.collectAsState()
-    val files by vm.files.collectAsState()
-    val selected by vm.selected.collectAsState()
-    val filter by vm.filter.collectAsState()
-    val follow by vm.follow.collectAsState()
-    val recordingLevel by vm.recordingLevel.collectAsState()
-    val debuggable = remember { (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0 }
+    val lines by vm.visibleLines.collectAsStateWithLifecycle()
+    val files by vm.files.collectAsStateWithLifecycle()
+    val selected by vm.selected.collectAsStateWithLifecycle()
+    val filter by vm.filter.collectAsStateWithLifecycle()
+    val follow by vm.follow.collectAsStateWithLifecycle()
+    val recordingLevel by vm.recordingLevel.collectAsStateWithLifecycle()
+    // Compile-Zeit statt FLAG_DEBUGGABLE: in Release-Builds entfernt R8 das Menü samt Aufrufen.
+    val debuggable = BuildConfig.DEBUG
 
     var menuOpen by remember { mutableStateOf(false) }
     var showMarker by remember { mutableStateOf(false) }
@@ -83,9 +90,9 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
-                title = { Text("Logs") },
+                title = { Text(stringResource(R.string.logs_title)) },
                 actions = {
-                    IconButton(onClick = { showMarker = true }) { Icon(Icons.Filled.Flag, contentDescription = "Marker setzen") }
+                    IconButton(onClick = { showMarker = true }) { Icon(Icons.Filled.Flag, contentDescription = stringResource(R.string.logs_marker_set)) }
                     IconButton(
                         enabled = !exporting,
                         onClick = {
@@ -96,17 +103,17 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
                                     context.startActivity(LogExporter.shareIntent(context, zip))
                                 } catch (t: Throwable) {
                                     SLog.e("LogsScreen", "Log-Export fehlgeschlagen", t)
-                                    Toast.makeText(context, "Export fehlgeschlagen: ${t.message}", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(context, resources.getString(R.string.logs_export_failed, t.message ?: ""), Toast.LENGTH_LONG).show()
                                 } finally {
                                     exporting = false
                                 }
                             }
                         },
-                    ) { Icon(Icons.Filled.Share, contentDescription = "Logs teilen") }
+                    ) { Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.logs_share)) }
                     Box {
-                        IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Mehr") }
+                        IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.action_more)) }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                            MenuHeader("Aufzeichnungs-Level")
+                            MenuHeader(stringResource(R.string.logs_recording_level))
                             LogLevel.entries.forEach { level ->
                                 DropdownMenuItem(
                                     text = { Text(level.name) },
@@ -119,10 +126,10 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
                             }
                             if (debuggable) {
                                 HorizontalDivider()
-                                MenuHeader("Absturz-Tests")
+                                MenuHeader(stringResource(R.string.logs_crash_tests))
                                 CrashTest.entries.forEach { test ->
                                     DropdownMenuItem(
-                                        text = { Text(test.label) },
+                                        text = { Text(stringResource(test.label)) },
                                         enabled = test == CrashTest.KOTLIN || LogSystem.isNative,
                                         onClick = {
                                             pendingCrash = test
@@ -149,10 +156,10 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
         var text by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showMarker = false },
-            title = { Text("Marker setzen") },
+            title = { Text(stringResource(R.string.logs_marker_set)) },
             text = {
                 Column {
-                    Text("Wird als USER MARK ins Log geschrieben, z. B. „Laufwerk jetzt angesteckt“.")
+                    Text(stringResource(R.string.logs_marker_explanation))
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
@@ -161,24 +168,24 @@ fun LogsScreen(vm: LogsViewModel = viewModel()) {
                 TextButton(onClick = {
                     vm.mark(text)
                     showMarker = false
-                }) { Text("Setzen") }
+                }) { Text(stringResource(R.string.logs_marker_confirm)) }
             },
-            dismissButton = { TextButton(onClick = { showMarker = false }) { Text("Abbrechen") } },
+            dismissButton = { TextButton(onClick = { showMarker = false }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
 
     pendingCrash?.let { test ->
         AlertDialog(
             onDismissRequest = { pendingCrash = null },
-            title = { Text("${test.label} auslösen?") },
-            text = { Text("${test.explanation}\n\nDie App wird dabei beendet. Danach neu starten und das Log prüfen.") },
+            title = { Text(stringResource(R.string.logs_crash_confirm_title, stringResource(test.label))) },
+            text = { Text(stringResource(R.string.logs_crash_confirm_body, stringResource(test.explanation))) },
             confirmButton = {
                 TextButton(onClick = {
                     pendingCrash = null
                     vm.crash(test)
-                }) { Text("Abstürzen lassen") }
+                }) { Text(stringResource(R.string.logs_crash_confirm)) }
             },
-            dismissButton = { TextButton(onClick = { pendingCrash = null }) { Text("Abbrechen") } },
+            dismissButton = { TextButton(onClick = { pendingCrash = null }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
 }
@@ -196,13 +203,16 @@ private fun FileSelector(files: List<LogFileInfo>, selected: File?, onOpen: () -
             onOpen()
             open = true
         }) {
-            Text(selected?.name ?: "Keine Log-Datei", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(selected?.name ?: stringResource(R.string.logs_no_file), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             files.forEach { info ->
                 DropdownMenuItem(
-                    text = { Text("${info.file.name}  (${info.sizeBytes / 1024} KiB)${if (info.isCurrent) "  • aktuell" else ""}") },
+                    text = {
+                        val entry = stringResource(R.string.logs_file_entry, info.file.name, info.sizeBytes / 1024)
+                        Text(if (info.isCurrent) stringResource(R.string.logs_file_entry_current, entry) else entry)
+                    },
                     onClick = {
                         onSelect(info.file)
                         open = false
@@ -216,12 +226,16 @@ private fun FileSelector(files: List<LogFileInfo>, selected: File?, onOpen: () -
 @Composable
 private fun FilterBar(filter: LogFilter, follow: Boolean, onFilter: (LogFilter) -> Unit, onFollow: (Boolean) -> Unit) {
     var levelMenu by remember { mutableStateOf(false) }
+    val levelFilterDescription = stringResource(R.string.logs_filter_level_description, filter.minLevel.name)
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Box {
-            TextButton(onClick = { levelMenu = true }) { Text("≥ ${filter.minLevel.letter}") }
+            TextButton(
+                onClick = { levelMenu = true },
+                modifier = Modifier.semantics { contentDescription = levelFilterDescription },
+            ) { Text("≥ ${filter.minLevel.letter}") }
             DropdownMenu(expanded = levelMenu, onDismissRequest = { levelMenu = false }) {
                 LogLevel.entries.forEach { level ->
-                    DropdownMenuItem(text = { Text("ab ${level.name}") }, onClick = {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.logs_filter_level_from, level.name)) }, onClick = {
                         onFilter(filter.copy(minLevel = level))
                         levelMenu = false
                     })
@@ -231,7 +245,7 @@ private fun FilterBar(filter: LogFilter, follow: Boolean, onFilter: (LogFilter) 
         OutlinedTextField(
             value = filter.module,
             onValueChange = { onFilter(filter.copy(module = it)) },
-            placeholder = { Text("Modul") },
+            placeholder = { Text(stringResource(R.string.logs_filter_module)) },
             singleLine = true,
             textStyle = MaterialTheme.typography.bodySmall,
             modifier = Modifier.weight(1f).padding(end = 4.dp),
@@ -239,7 +253,7 @@ private fun FilterBar(filter: LogFilter, follow: Boolean, onFilter: (LogFilter) 
         OutlinedTextField(
             value = filter.query,
             onValueChange = { onFilter(filter.copy(query = it)) },
-            placeholder = { Text("Suche") },
+            placeholder = { Text(stringResource(R.string.logs_filter_search)) },
             singleLine = true,
             textStyle = MaterialTheme.typography.bodySmall,
             modifier = Modifier.weight(1.4f),
@@ -247,7 +261,7 @@ private fun FilterBar(filter: LogFilter, follow: Boolean, onFilter: (LogFilter) 
         IconToggleButton(checked = follow, onCheckedChange = onFollow) {
             Icon(
                 Icons.Filled.VerticalAlignBottom,
-                contentDescription = "Live mitlaufen",
+                contentDescription = stringResource(R.string.logs_follow),
                 tint = if (follow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
             )
         }
@@ -261,7 +275,7 @@ private fun LogList(lines: List<LogLine>, follow: Boolean, modifier: Modifier) {
         if (follow && lines.isNotEmpty()) state.scrollToItem(lines.lastIndex)
     }
     if (lines.isEmpty()) {
-        Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Text("Keine passenden Zeilen") }
+        Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Text(stringResource(R.string.logs_no_matching_lines)) }
         return
     }
     SelectionContainer(modifier) {

@@ -1,0 +1,5 @@
+<resources>
+    <!-- Dunkles Gegenstück zu values/colors.xml (= Slate10 aus ui/theme/Theme.kt), damit das
+         Fenster vor dem ersten Compose-Frame im Dark Mode nicht hell aufblitzt. -->
+    <color name="surface_light">#FF1A1D1F</color>
+</resources>

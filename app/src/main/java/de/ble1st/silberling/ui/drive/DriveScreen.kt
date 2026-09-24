@@ -1,5 +1,10 @@
 package de.ble1st.silberling.ui.drive
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.res.stringResource
+import de.ble1st.silberling.R
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -92,27 +97,27 @@ fun DriveScreen() {
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
-                title = { Text("Laufwerk") },
+                title = { Text(stringResource(R.string.nav_drive)) },
                 actions = {
                     IconButton(onClick = { DriveManager.scan("Aktualisieren-Knopf") }) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Erneut suchen")
+                        Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.drive_search_again))
                     }
                     Box {
-                        IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Mehr") }
+                        IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.action_more)) }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                            DropdownMenuItem(text = { Text("Neu verbinden") }, onClick = {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.drive_reconnect)) }, onClick = {
                                 menuOpen = false
                                 DriveManager.reconnect()
                             })
                             DropdownMenuItem(
-                                text = { Text("USB-Port zurücksetzen") },
+                                text = { Text(stringResource(R.string.drive_usb_reset)) },
                                 enabled = state is DriveState.Connected,
                                 onClick = {
                                     menuOpen = false
                                     confirmReset = true
                                 },
                             )
-                            DropdownMenuItem(text = { Text("ISO-Datei öffnen …") }, onClick = {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.drive_open_iso)) }, onClick = {
                                 menuOpen = false
                                 SLog.i("ui/drive", "Menü: ISO-Datei öffnen")
                                 // ISO MIME types vary by provider (application/x-iso9660-image, octet-stream, …).
@@ -136,20 +141,19 @@ fun DriveScreen() {
             when (val s = state) {
                 DriveState.NoDevice -> Message(
                     Icons.Filled.UsbOff,
-                    "Kein Laufwerk erkannt",
-                    "DVD-Laufwerk per USB-OTG-Adapter anschließen. Braucht das Laufwerk mehr Strom, als das Handy liefert, " +
-                        "hilft ein Y-Kabel oder ein Hub mit Netzteil.",
-                ) { OutlinedButton(onClick = { DriveManager.scan("Suchen-Knopf") }) { Text("Erneut suchen") } }
-                is DriveState.NeedsPermission -> Message(Icons.Filled.Usb, s.label, "Silberling braucht die Erlaubnis, auf das Laufwerk zuzugreifen.") {
-                    Button(onClick = { DriveManager.requestPermission(s.device) }) { Text("Zugriff erlauben") }
+                    stringResource(R.string.drive_none_title),
+                    stringResource(R.string.drive_none_body),
+                ) { OutlinedButton(onClick = { DriveManager.scan("Suchen-Knopf") }) { Text(stringResource(R.string.drive_search_again)) } }
+                is DriveState.NeedsPermission -> Message(Icons.Filled.Usb, s.label, stringResource(R.string.drive_needs_permission)) {
+                    Button(onClick = { DriveManager.requestPermission(s.device) }) { Text(stringResource(R.string.drive_grant_access)) }
                 }
-                is DriveState.PermissionDenied -> Message(Icons.Filled.Usb, s.label, "Zugriff wurde verweigert.") {
-                    Button(onClick = { DriveManager.requestPermission(s.device) }) { Text("Erneut fragen") }
+                is DriveState.PermissionDenied -> Message(Icons.Filled.Usb, s.label, stringResource(R.string.drive_permission_denied)) {
+                    Button(onClick = { DriveManager.requestPermission(s.device) }) { Text(stringResource(R.string.drive_ask_again)) }
                 }
                 is DriveState.Unsupported -> Message(Icons.Filled.ErrorOutline, s.label, s.reason)
                 is DriveState.Connecting -> Message(Icons.Filled.Usb, s.label, s.step) { CircularProgressIndicator() }
                 is DriveState.Failed -> Message(Icons.Filled.ErrorOutline, s.label, s.message) {
-                    Button(onClick = { DriveManager.reconnect() }) { Text("Neu verbinden") }
+                    Button(onClick = { DriveManager.reconnect() }) { Text(stringResource(R.string.drive_reconnect)) }
                 }
                 is DriveState.Connected -> Connected(s)
             }
@@ -160,15 +164,15 @@ fun DriveScreen() {
     if (confirmReset) {
         AlertDialog(
             onDismissRequest = { confirmReset = false },
-            title = { Text("USB-Port zurücksetzen?") },
-            text = { Text("Nur nötig, wenn das Laufwerk nicht mehr antwortet. Das Gerät meldet sich dabei neu am USB an.") },
+            title = { Text(stringResource(R.string.drive_usb_reset_title)) },
+            text = { Text(stringResource(R.string.drive_usb_reset_body)) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmReset = false
                     DriveManager.usbReset()
-                }) { Text("Zurücksetzen") }
+                }) { Text(stringResource(R.string.drive_usb_reset_confirm)) }
             },
-            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Abbrechen") } },
+            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
 }
@@ -183,10 +187,10 @@ private fun PowerHintCard(hint: String) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Filled.PowerOff, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
-                Text("Stromversorgung", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+                Text(stringResource(R.string.drive_power_title), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onErrorContainer)
             }
             Text(hint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
-            TextButton(onClick = { DriveManager.dismissPowerHint() }, modifier = Modifier.align(Alignment.End)) { Text("Verstanden") }
+            TextButton(onClick = { DriveManager.dismissPowerHint() }, modifier = Modifier.align(Alignment.End)) { Text(stringResource(R.string.drive_power_ack)) }
         }
     }
 }
@@ -222,7 +226,7 @@ private fun Connected(s: DriveState.Connected) {
         ) {
             Icon(Icons.Filled.Eject, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text("Auswerfen")
+            Text(stringResource(R.string.drive_eject))
         }
         OutlinedButton(
             onClick = {
@@ -234,12 +238,12 @@ private fun Connected(s: DriveState.Connected) {
         ) {
             Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text("Einziehen")
+            Text(stringResource(R.string.drive_load))
         }
     }
     if (s.info.canLoad != true) {
         Text(
-            "Ob das Laufwerk die Schublade selbst einziehen kann, ist unbekannt – Slimline-Laufwerke können das meist nicht.",
+            stringResource(R.string.drive_load_unknown),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -247,7 +251,7 @@ private fun Connected(s: DriveState.Connected) {
 
     s.busy?.let { busy ->
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("$busy läuft …", style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.busy_running, busy), style = MaterialTheme.typography.bodyMedium)
             LinearProgressIndicator(Modifier.fillMaxWidth())
         }
     }
@@ -278,7 +282,7 @@ private fun Connected(s: DriveState.Connected) {
     ) {
         Icon(Icons.Filled.LocalFireDepartment, contentDescription = null)
         Spacer(Modifier.width(8.dp))
-        Text("Rohling prüfen")
+        Text(stringResource(R.string.burnscreen_inspect))
     }
 
     s.blank?.let { BlankCard(it) }
@@ -296,16 +300,16 @@ private fun Connected(s: DriveState.Connected) {
     ) {
         Icon(Icons.Filled.Troubleshoot, contentDescription = null)
         Spacer(Modifier.width(8.dp))
-        Text("Diagnose-Dump")
+        Text(stringResource(R.string.drive_diagnose))
     }
 
     s.diagnose?.let { text ->
         AlertDialog(
             onDismissRequest = DriveManager::dismissDiagnose,
-            title = { Text("Diagnose-Dump") },
+            title = { Text(stringResource(R.string.drive_diagnose)) },
             text = {
                 Column {
-                    Text("Steht vollständig im Log (Logs → Teilen).", style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.drive_diagnose_hint), style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(8.dp))
                     SelectionContainer {
                         Text(
@@ -320,7 +324,7 @@ private fun Connected(s: DriveState.Connected) {
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = DriveManager::dismissDiagnose) { Text("Schließen") } },
+            confirmButton = { TextButton(onClick = DriveManager::dismissDiagnose) { Text(stringResource(R.string.action_close)) } },
         )
     }
 }
@@ -336,31 +340,32 @@ private fun StatusCard(title: String, status: DriveStatus?, error: String?) {
                 tint = if (status?.medium == Medium.PRESENT) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
             )
             Spacer(Modifier.width(16.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            // liveRegion: TalkBack sagt Schublade/Disc-Wechsel von selbst an, ohne dass man hinnavigiert.
+            Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 if (status == null) {
-                    Text("Status wird abgefragt …", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.drive_status_querying), style = MaterialTheme.typography.bodyMedium)
                 } else {
                     Text(
                         when (status.tray) {
-                            Tray.OPEN -> "Schublade offen"
-                            Tray.CLOSED -> "Schublade geschlossen"
-                            Tray.UNKNOWN -> "Schublade: unbekannt"
+                            Tray.OPEN -> stringResource(R.string.drive_tray_open)
+                            Tray.CLOSED -> stringResource(R.string.drive_tray_closed)
+                            Tray.UNKNOWN -> stringResource(R.string.drive_tray_unknown)
                         },
                         style = MaterialTheme.typography.bodyLarge,
                     )
                     Text(
                         when (status.medium) {
-                            Medium.PRESENT -> "Disc eingelegt" + (status.profileName?.let { ": $it" } ?: "")
-                            Medium.ABSENT -> "Keine Disc"
-                            Medium.UNKNOWN -> "Disc: unbekannt"
-                        } + if (status.ready) ", bereit" else "",
+                            Medium.PRESENT -> stringResource(R.string.drive_disc_present) + (status.profileName?.let { ": $it" } ?: "")
+                            Medium.ABSENT -> stringResource(R.string.drive_disc_absent)
+                            Medium.UNKNOWN -> stringResource(R.string.drive_disc_unknown)
+                        } + if (status.ready) stringResource(R.string.drive_ready_suffix) else "",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     if (!status.ready) Text(status.readiness, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    status.event?.let { Text("Ereignis: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
+                    status.event?.let { Text(stringResource(R.string.drive_event, it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
                 }
-                error?.let { Text("Abfrage fehlgeschlagen: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                error?.let { Text(stringResource(R.string.drive_query_failed, it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             }
         }
     }
@@ -398,24 +403,24 @@ internal fun BlankCard(b: BlankInfo) {
                 Text(b.verdict, color = color, style = MaterialTheme.typography.bodyMedium)
             }
             val rows = buildList {
-                add("Medium" to b.profileName)
-                b.discStatus?.let { add("Zustand" to if (b.erasable) "$it, löschbar" else it) }
-                b.capacityMib?.let { add("Kapazität" to "$it MiB (${b.capacityBlocks} Sektoren)") }
-                b.nextWritable?.let { add("Schreibposition" to "Sektor $it") }
+                add(stringResource(R.string.burn_row_medium) to b.profileName)
+                b.discStatus?.let { add(stringResource(R.string.blank_row_state) to if (b.erasable) stringResource(R.string.blank_erasable, it) else it) }
+                b.capacityMib?.let { add(stringResource(R.string.blank_row_capacity) to stringResource(R.string.blank_capacity_value, it, b.capacityBlocks.toString())) }
+                b.nextWritable?.let { add(stringResource(R.string.blank_row_next_writable) to stringResource(R.string.blank_sector, it.toString())) }
                 if (b.speeds.isNotEmpty()) {
-                    add("Geschwindigkeiten" to b.speeds.joinToString(", ") { it.label(b.oneXKbps) } + " (1x = ${"%.1f".format(b.oneXKbps).removeSuffix(",0").removeSuffix(".0")} kB/s)")
+                    add(stringResource(R.string.blank_row_speeds) to b.speeds.joinToString(", ") { it.label(b.oneXKbps) } + stringResource(R.string.blank_one_x, "%.1f".format(b.oneXKbps).removeSuffix(",0").removeSuffix(".0")))
                 }
-                add("Underrun-Schutz" to if (b.underrunProof) "ja" else "nein")
-                add("Simulation möglich" to if (b.canSimulate) "ja" else "nein")
+                add(stringResource(R.string.blank_row_underrun) to stringResource(if (b.underrunProof) R.string.yes else R.string.no))
+                add(stringResource(R.string.blank_row_can_simulate) to stringResource(if (b.canSimulate) R.string.yes else R.string.no))
             }
             rows.forEach { (k, v) ->
                 Row {
-                    Text("$k: ", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                    Text(stringResource(R.string.label_colon, k), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                     Text(v, style = MaterialTheme.typography.bodySmall)
                 }
             }
             b.hints.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
-            Text("Es wurde nichts geschrieben – nur gelesen. (${b.ms} ms)", style = MaterialTheme.typography.labelSmall)
+            Text(stringResource(R.string.blank_read_only, b.ms), style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -424,7 +429,7 @@ internal fun BlankCard(b: BlankInfo) {
 private fun InfoCard(rows: List<Pair<String, String>>) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
-            Text("Laufwerk", style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.nav_drive), style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.height(6.dp))
             rows.forEachIndexed { i, (label, value) ->
                 if (i > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))

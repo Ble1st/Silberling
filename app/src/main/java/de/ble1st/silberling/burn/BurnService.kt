@@ -127,12 +127,14 @@ class BurnService : Service() {
         val final = (DriveManager.state.value as? DriveState.Connected)?.burn ?: lastRun
         val nm = getSystemService(NotificationManager::class.java)
         val (title, text) = when {
-            final == null -> "Brennen beendet" to "Laufwerk getrennt?"
-            final.report?.failed == false && final.report.verify?.passed == false -> "Brand fertig, Prüfung FEHLGESCHLAGEN" to final.report.verify.text
-            final.report?.failed == false -> (if (final.simulate) "Simulation durchgelaufen" else if (final.report.verify?.passed == true) "Gebrannt und geprüft" else "Brand fertig") to final.title
-            final.report != null -> "Brand fehlgeschlagen" to (final.report.error ?: final.title)
-            final.error != null -> "Brand nicht gestartet" to final.error
-            else -> "Brennen beendet" to "Laufwerk getrennt – Details im Log"
+            final == null -> getString(R.string.burn_notif_ended) to getString(R.string.burn_notif_drive_gone)
+            final.report?.failed == false && final.report.verify?.passed == false -> getString(R.string.burn_notif_verify_failed) to final.report.verify.text
+            final.report?.failed == false -> getString(
+                if (final.simulate) R.string.burn_notif_simulated else if (final.report.verify?.passed == true) R.string.burn_notif_verified else R.string.burn_notif_done,
+            ) to final.title
+            final.report != null -> getString(R.string.burn_notif_failed) to (final.report.error ?: final.title)
+            final.error != null -> getString(R.string.burn_notif_not_started) to final.error
+            else -> getString(R.string.burn_notif_ended) to getString(R.string.burn_notif_drive_gone_details)
         }
         SLog.i(TAG, "Brennen vorbei: $title – $text")
         nm.notify(RESULT_NOTIFICATION_ID, base().setContentTitle(title).setContentText(text).setAutoCancel(true).build())
@@ -160,16 +162,16 @@ class BurnService : Service() {
     private fun progressNotification(run: BurnRun?): Notification {
         val p = run?.progress
         val b = base()
-            .setContentTitle(run?.title ?: "Brennen")
+            .setContentTitle(run?.title ?: getString(R.string.burn_notif_title_default))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_PROGRESS)
         when {
-            run?.cancelRequested == true -> b.setContentText("Wird abgebrochen …").setProgress(0, 0, true)
-            p == null -> b.setContentText("Rohling wird geprüft …").setProgress(0, 0, true)
-            p.countsSectors -> b.setContentText((if (p.phase == "Verify") "Prüfen: " else "") + "${p.doneMib} / ${p.totalMib} MiB").setProgress(1000, (p.fraction * 1000).toInt(), false)
+            run?.cancelRequested == true -> b.setContentText(getString(R.string.burn_notif_cancelling)).setProgress(0, 0, true)
+            p == null -> b.setContentText(getString(R.string.burn_notif_checking_blank)).setProgress(0, 0, true)
+            p.countsSectors -> b.setContentText(getString(if (p.phase == "Verify") R.string.burn_notif_verify_progress_mib else R.string.burn_notif_progress_mib, p.doneMib, p.totalMib)).setProgress(1000, (p.fraction * 1000).toInt(), false)
             else -> {
-                b.setContentText(p.phaseText + (p.phasePercent?.let { " – %.0f %%".format(it) } ?: " …"))
+                b.setContentText(p.phasePercent?.let { getString(R.string.burn_notif_phase_percent, p.phaseText, it) } ?: getString(R.string.burn_notif_phase_pending, p.phaseText))
                 p.phasePercent?.let { b.setProgress(100, it.toInt(), false) } ?: b.setProgress(0, 0, true)
             }
         }
@@ -191,8 +193,8 @@ class BurnService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Brennen", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "Fortschritt und Ergebnis eines Brennvorgangs"
+                NotificationChannel(CHANNEL_ID, getString(R.string.burn_notif_channel), NotificationManager.IMPORTANCE_LOW).apply {
+                    description = getString(R.string.burn_notif_channel_description)
                     setShowBadge(false)
                 },
             )

@@ -192,7 +192,7 @@ class PlaybackService : Service() {
         )
         session?.setMetadata(
             android.media.MediaMetadata.Builder()
-                .putString(android.media.MediaMetadata.METADATA_KEY_TITLE, c.disc.ifBlank { "DVD" })
+                .putString(android.media.MediaMetadata.METADATA_KEY_TITLE, c.disc.ifBlank { getString(R.string.player_disc_fallback) })
                 .putString(android.media.MediaMetadata.METADATA_KEY_ARTIST, subtitle(c))
                 .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION, c.lengthMs)
                 .build(),
@@ -201,27 +201,27 @@ class PlaybackService : Service() {
     }
 
     private fun subtitle(c: NotificationContent) = when {
-        c.inMenu -> "DVD-Menü"
-        c.chapters > 0 -> "${c.titleName ?: "Film"} · Kapitel ${c.chapter + 1}/${c.chapters}"
-        else -> c.titleName ?: "Wiedergabe"
+        c.inMenu -> getString(R.string.player_dvd_menu)
+        c.chapters > 0 -> (c.titleName ?: getString(R.string.notif_film)) + getString(R.string.player_where_chapter, c.chapter + 1, c.chapters)
+        else -> c.titleName ?: getString(R.string.notif_channel_playback)
     }
 
     private fun build(c: NotificationContent): Notification {
         val b = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(c.disc.ifBlank { "DVD" })
+            .setContentTitle(c.disc.ifBlank { getString(R.string.player_disc_fallback) })
             .setContentText(subtitle(c))
             .setContentIntent(contentIntent())
             .setOngoing(!c.paused)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setCategory(Notification.CATEGORY_TRANSPORT)
-            .addAction(action(android.R.drawable.ic_media_previous, "Kapitel zurück", ACTION_PREV))
+            .addAction(action(android.R.drawable.ic_media_previous, getString(R.string.player_chapter_prev), ACTION_PREV))
             .addAction(
-                if (c.paused) action(android.R.drawable.ic_media_play, "Weiter", ACTION_TOGGLE)
-                else action(android.R.drawable.ic_media_pause, "Pause", ACTION_TOGGLE),
+                if (c.paused) action(android.R.drawable.ic_media_play, getString(R.string.player_play), ACTION_TOGGLE)
+                else action(android.R.drawable.ic_media_pause, getString(R.string.player_pause), ACTION_TOGGLE),
             )
-            .addAction(action(android.R.drawable.ic_media_next, "Kapitel vor", ACTION_NEXT))
-            .addAction(action(android.R.drawable.ic_menu_close_clear_cancel, "Stopp", ACTION_STOP))
+            .addAction(action(android.R.drawable.ic_media_next, getString(R.string.player_chapter_next), ACTION_NEXT))
+            .addAction(action(android.R.drawable.ic_menu_close_clear_cancel, getString(R.string.player_stop), ACTION_STOP))
             .setStyle(Notification.MediaStyle().setMediaSession(session?.sessionToken).setShowActionsInCompactView(0, 1, 2))
         return b.build()
     }
@@ -245,8 +245,8 @@ class PlaybackService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Wiedergabe", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "Steuerung der laufenden DVD-Wiedergabe"
+                NotificationChannel(CHANNEL_ID, getString(R.string.notif_channel_playback), NotificationManager.IMPORTANCE_LOW).apply {
+                    description = getString(R.string.notif_channel_playback_description)
                     setShowBadge(false)
                 },
             )

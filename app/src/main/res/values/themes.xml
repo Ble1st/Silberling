@@ -1,8 +1,9 @@
 <resources>
-    <!-- Reines Fenster-/Statusleisten-Theme für die Zeit, bevor Compose zeichnet – die eigentliche
-         UI läuft komplett über Compose Material 3 (siehe ui/theme/Theme.kt). -->
+    <!-- Reines Fenster-Theme für die Zeit, bevor Compose zeichnet – die eigentliche UI läuft
+         komplett über Compose Material 3 (siehe ui/theme/Theme.kt). Kein statusBarColor: ab
+         API 35 zeichnet die App ohnehin edge-to-edge (enableEdgeToEdge), der Wert wäre wirkungslos.
+         Die Fensterfarbe kommt je nach Modus aus values/ bzw. values-night/colors.xml. -->
     <style name="Theme.Silberling" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:windowBackground">@color/surface_light</item>
-        <item name="android:statusBarColor">@color/surface_light</item>
     </style>
 </resources>

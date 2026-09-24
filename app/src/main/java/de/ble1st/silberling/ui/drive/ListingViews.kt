@@ -1,5 +1,7 @@
 package de.ble1st.silberling.ui.drive
 
+import androidx.compose.ui.res.stringResource
+import de.ble1st.silberling.R
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -54,9 +56,9 @@ fun DiscSection(
     listingError?.let {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Dateisystem nicht lesbar", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
+                Text(stringResource(R.string.listing_fs_unreadable), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
                 Text(it, style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(onClick = onRelist, enabled = !busy) { Text("Erneut lesen") }
+                OutlinedButton(onClick = onRelist, enabled = !busy) { Text(stringResource(R.string.listing_reread)) }
             }
         }
     }
@@ -64,9 +66,9 @@ fun DiscSection(
     analysisError?.let {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("IFO-Analyse fehlgeschlagen", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
+                Text(stringResource(R.string.listing_ifo_failed), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
                 Text(it, style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(onClick = onAnalyze, enabled = !busy) { Text("Erneut analysieren") }
+                OutlinedButton(onClick = onAnalyze, enabled = !busy) { Text(stringResource(R.string.listing_reanalyze)) }
             }
         }
     }
@@ -82,7 +84,7 @@ fun DiscSection(
         ) {
             Icon(Icons.Filled.Speed, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text("Lesetest (Tempo + Verschlüsselung)")
+            Text(stringResource(R.string.listing_read_test_button))
         }
     }
     readTest?.let { ReadTestCard(it) }
@@ -96,20 +98,20 @@ private fun ListingCard(l: DiscListing, busy: Boolean, onRelist: () -> Unit) {
                 Column(Modifier.weight(1f)) {
                     Text(l.title, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "${mib(l.totalSectors)} · ${l.files.size} Dateien in VIDEO_TS · gelesen in ${l.durationMs} ms",
+                        stringResource(R.string.listing_summary, mib(l.totalSectors), l.files.size, l.durationMs),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                IconButton(onClick = onRelist, enabled = !busy) { Icon(Icons.Filled.Refresh, contentDescription = "Neu lesen") }
+                IconButton(onClick = onRelist, enabled = !busy) { Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.listing_reread)) }
             }
             val facts = buildList {
-                if (l.application.isNotBlank()) add("Erstellt mit" to l.application)
-                if (l.recorded.isNotBlank()) add("Aufgenommen" to l.recorded)
-                l.titleSets?.let { add("Titelsets" to it.toString()) }
-                l.regions?.let { add("Regionen" to if (it.isEmpty()) "alle / keine Angabe" else it.joinToString(", ")) }
-                l.provider?.takeIf { it.isNotBlank() }?.let { add("Anbieter" to it) }
-                if (l.root.isNotEmpty()) add("Wurzel" to l.root.joinToString(", "))
+                if (l.application.isNotBlank()) add(stringResource(R.string.listing_fact_application) to l.application)
+                if (l.recorded.isNotBlank()) add(stringResource(R.string.listing_fact_recorded) to l.recorded)
+                l.titleSets?.let { add(stringResource(R.string.listing_fact_title_sets) to it.toString()) }
+                l.regions?.let { add(stringResource(R.string.listing_fact_regions) to if (it.isEmpty()) stringResource(R.string.listing_regions_all) else it.joinToString(", ")) }
+                l.provider?.takeIf { it.isNotBlank() }?.let { add(stringResource(R.string.listing_fact_provider) to it) }
+                if (l.root.isNotEmpty()) add(stringResource(R.string.listing_fact_root) to l.root.joinToString(", "))
             }
             facts.forEach { (k, v) ->
                 Row {
@@ -118,17 +120,17 @@ private fun ListingCard(l: DiscListing, busy: Boolean, onRelist: () -> Unit) {
                 }
             }
             if (!l.hasVideoTs) {
-                Text("Kein VIDEO_TS-Ordner – keine Video-DVD.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.listing_no_video_ts), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
             l.warnings.forEach { Text("⚠ $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
             if (l.files.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
                 HorizontalDivider()
                 Row(Modifier.padding(vertical = 2.dp)) {
-                    Mono("Datei", Modifier.weight(0.34f))
-                    Mono("Größe", Modifier.weight(0.22f))
+                    Mono(stringResource(R.string.listing_col_file), Modifier.weight(0.34f))
+                    Mono(stringResource(R.string.listing_col_size), Modifier.weight(0.22f))
                     Mono("LBA", Modifier.weight(0.22f))
-                    Mono("Art", Modifier.weight(0.22f))
+                    Mono(stringResource(R.string.listing_col_kind), Modifier.weight(0.22f))
                 }
                 HorizontalDivider()
                 l.files.forEach { f ->
@@ -138,7 +140,7 @@ private fun ListingCard(l: DiscListing, busy: Boolean, onRelist: () -> Unit) {
                         Mono(f.lba?.toString() ?: "–", Modifier.weight(0.22f))
                         Mono(f.kind + if (f.contiguous) "" else " ✂", Modifier.weight(0.22f))
                     }
-                    f.note?.let { Text("  $it", fontSize = 10.sp, color = MaterialTheme.colorScheme.tertiary) }
+                    f.note?.let { Text("  $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary) }
                 }
             }
         }
@@ -150,34 +152,34 @@ private fun ReadTestCard(result: ReadTestResult) {
     val regions = result.regions
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Lesetest", style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.listing_read_test), style = MaterialTheme.typography.titleSmall)
             result.css?.let { CssFacts(it) }
-            result.cssError?.let { Text("CSS fehlgeschlagen: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-            if (regions.isEmpty()) Text("Keine Bereiche getestet.", style = MaterialTheme.typography.bodySmall)
+            result.cssError?.let { Text(stringResource(R.string.listing_css_failed, it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            if (regions.isEmpty()) Text(stringResource(R.string.listing_no_regions), style = MaterialTheme.typography.bodySmall)
             regions.forEach { r ->
                 Text(r.name, style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    "ab LBA ${r.start}: ${r.readOk}/${r.requested} Sektoren gelesen in ${fmt(r.seconds)} s → ${fmt(r.mibPerS)} MiB/s",
+                    stringResource(R.string.listing_region_speed, r.start, r.readOk, r.requested, fmt(r.seconds), fmt(r.mibPerS)),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (r.scrambledRefused > 0 || r.scrambledBits > 0) {
                     Text(
-                        "CSS: ${r.scrambledRefused} Sektoren vom Laufwerk verweigert, ${r.scrambledBits} mit Scrambling-Bit" +
-                            (r.firstScrambled?.let { ", erster bei LBA $it" } ?: ""),
+                        stringResource(R.string.listing_region_scrambled, r.scrambledRefused, r.scrambledBits) +
+                            (r.firstScrambled?.let { stringResource(R.string.listing_region_first_scrambled, it) } ?: ""),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.tertiary,
                     )
                 }
                 if (r.descrambled > 0 || r.noKey > 0) {
                     Text(
-                        "Entschlüsselt: ${r.descrambled} Sektoren" + (if (r.noKey > 0) ", ${r.noKey} ohne Title-Key" else "") +
-                            " · MPEG-Startcodes vorher ${pct(r.startCodesBefore, r.scrambledBits)}, nachher ${pct(r.startCodesAfter, r.descrambled)}",
+                        stringResource(R.string.listing_region_descrambled, r.descrambled) + (if (r.noKey > 0) stringResource(R.string.listing_region_no_key, r.noKey) else "") +
+                            stringResource(R.string.listing_region_start_codes, pct(r.startCodesBefore, r.scrambledBits), pct(r.startCodesAfter, r.descrambled)),
                         style = MaterialTheme.typography.bodySmall,
                         color = if (r.noKey > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     )
                 }
-                if (r.errors > 0) Text("${r.errors} Lesefehler", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                r.stopped?.let { Text("Abgebrochen: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                if (r.errors > 0) Text(stringResource(R.string.listing_region_errors, r.errors), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                r.stopped?.let { Text(stringResource(R.string.listing_region_stopped, it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             }
         }
     }
@@ -186,11 +188,11 @@ private fun ReadTestCard(result: ReadTestResult) {
 @Composable
 private fun CssFacts(c: CssSummary) {
     val facts = buildList {
-        add("Schutz" to c.protection)
-        add("Disc-Regionen" to c.discRegions.joinToString(", ").ifEmpty { "alle" })
-        c.driveRegions?.let { add("Laufwerk" to "Region ${it.joinToString(", ")}" + (c.driveRegionState?.let { s -> " ($s)" } ?: "")) }
-        add("Disc-Key" to (c.discKey?.let { "$it (Player-Key ${c.playerKey})" } ?: "– nicht nötig/gefunden"))
-        add("Title-Keys" to "${c.keyedTitles}/${c.titles.size} VOBs mit Schlüssel, ${c.ms} ms")
+        add(stringResource(R.string.css_fact_protection) to c.protection)
+        add(stringResource(R.string.css_fact_disc_regions) to c.discRegions.joinToString(", ").ifEmpty { stringResource(R.string.css_regions_all) })
+        c.driveRegions?.let { add(stringResource(R.string.css_fact_drive) to stringResource(R.string.titles_region, it.joinToString(", ")) + (c.driveRegionState?.let { s -> " ($s)" } ?: "")) }
+        add(stringResource(R.string.css_fact_disc_key) to (c.discKey?.let { stringResource(R.string.css_disc_key_value, it, c.playerKey.toString()) } ?: stringResource(R.string.css_disc_key_none)))
+        add(stringResource(R.string.css_fact_title_keys) to stringResource(R.string.css_title_keys_value, c.keyedTitles, c.titles.size, c.ms))
     }
     facts.forEach { (k, v) ->
         Row {
@@ -211,15 +213,15 @@ fun IsoSection(s: IsoState) {
     Card(Modifier.fillMaxWidth()) {
         Row(Modifier.padding(start = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("ISO: ${s.label}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(stringResource(R.string.iso_label, s.label), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 s.sectors?.let { Text(mib(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
-            IconButton(onClick = { IsoManager.close() }) { Icon(Icons.Filled.Close, contentDescription = "ISO schließen") }
+            IconButton(onClick = { IsoManager.close() }) { Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.iso_close)) }
         }
     }
     s.busy?.let { busy ->
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("$busy läuft …", style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.busy_running, busy), style = MaterialTheme.typography.bodyMedium)
             LinearProgressIndicator(Modifier.fillMaxWidth())
         }
     }

@@ -1,6 +1,7 @@
 package de.ble1st.silberling.burn
 
 import android.content.Context
+import de.ble1st.silberling.R
 import de.ble1st.silberling.log.SLog
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -31,6 +32,6 @@ object SimulationMemory {
         val at = p.getLong("sim_at", 0).takeIf { it > 0 } ?: return null
         val sectors = p.getLong("sim_sectors", 0)
         val when_ = SimpleDateFormat("dd.MM. HH:mm", Locale.GERMANY).format(Date(at))
-        return "Letzte Simulation: $when_, $sectors Sektoren (${sectors * 2048 / 1048576} MiB) auf ${p.getString("sim_profile", "?")}"
+        return context.resources.getQuantityString(R.plurals.burn_last_simulation, sectors.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), when_, sectors, sectors * 2048 / 1048576, p.getString("sim_profile", "?"))
     }
 }

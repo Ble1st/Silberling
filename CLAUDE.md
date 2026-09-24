@@ -26,7 +26,7 @@ Roadmap and architecture decisions (playback via libVLC's own dvdnav fed by a Ru
 
 ### Release signing
 
-Release-signing secrets are never committed. They come from either environment variables (`SILBERLING_KEYSTORE_PATH`, `SILBERLING_KEYSTORE_PASSWORD`, `SILBERLING_KEY_ALIAS`, `SILBERLING_KEY_PASSWORD`) or an untracked `app/keystore.properties`. If none are present, `assembleRelease` silently falls back to debug signing (see `app/build.gradle.kts`) so release builds stay runnable without secrets.
+Release-signing secrets are never committed. They come from either environment variables (`SILBERLING_KEYSTORE_PATH`, `SILBERLING_KEYSTORE_PASSWORD`, `SILBERLING_KEY_ALIAS`, `SILBERLING_KEY_PASSWORD`) or an untracked `app/keystore.properties`. If none are present, every release build fails in `checkReleaseSigning` (see `app/build.gradle.kts`) — there is deliberately no fallback to debug signing. Debug builds need no secrets.
 
 ## Architecture
 

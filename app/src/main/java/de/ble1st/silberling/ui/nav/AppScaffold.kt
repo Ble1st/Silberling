@@ -1,5 +1,8 @@
 package de.ble1st.silberling.ui.nav
 
+import de.ble1st.silberling.R
+import androidx.compose.ui.res.stringResource
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -34,12 +37,12 @@ import de.ble1st.silberling.ui.files.FilesScreen
 import de.ble1st.silberling.ui.logs.LogsScreen
 import de.ble1st.silberling.ui.player.PlayerScreen
 
-private enum class Destination(val route: String, val label: String, val icon: ImageVector) {
-    DRIVE("drive", "Laufwerk", Icons.Filled.Album),
-    PLAYER("player", "Player", Icons.Filled.PlayCircle),
-    FILES("files", "Dateien", Icons.Filled.FolderOpen),
-    BURN("burn", "Brennen", Icons.Filled.LocalFireDepartment),
-    LOGS("logs", "Logs", Icons.AutoMirrored.Filled.Article),
+private enum class Destination(val route: String, @param:StringRes val label: Int, val icon: ImageVector) {
+    DRIVE("drive", R.string.nav_drive, Icons.Filled.Album),
+    PLAYER("player", R.string.nav_player, Icons.Filled.PlayCircle),
+    FILES("files", R.string.nav_files, Icons.Filled.FolderOpen),
+    BURN("burn", R.string.nav_burn, Icons.Filled.LocalFireDepartment),
+    LOGS("logs", R.string.nav_logs, Icons.AutoMirrored.Filled.Article),
 }
 
 @Composable
@@ -86,7 +89,7 @@ fun AppScaffold() {
                             navigate(destination.route)
                         },
                         icon = { Icon(destination.icon, contentDescription = null) },
-                        label = { Text(destination.label) },
+                        label = { Text(stringResource(destination.label)) },
                     )
                 }
             }

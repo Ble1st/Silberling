@@ -1,5 +1,10 @@
 package de.ble1st.silberling.ui.player
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.RadioButton
+import androidx.compose.ui.res.stringResource
+import de.ble1st.silberling.R
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -190,9 +195,9 @@ fun PlayerScreen() {
                         LanguageSettings()
                     }
                     Phase.OPENING -> {
-                        Text(s.step ?: "Öffnen …", style = MaterialTheme.typography.bodyMedium)
+                        Text(s.step ?: stringResource(R.string.player_opening), style = MaterialTheme.typography.bodyMedium)
                         LinearProgressIndicator(Modifier.fillMaxWidth())
-                        OutlinedButton(onClick = { PlaybackManager.stop("UI: Abbrechen") }) { Text("Abbrechen") }
+                        OutlinedButton(onClick = { PlaybackManager.stop("UI: Abbrechen") }) { Text(stringResource(R.string.action_cancel)) }
                     }
                     Phase.PLAYING -> InlineControls(s, onFullscreen = enterFullscreen)
                 }
@@ -290,14 +295,14 @@ private fun VideoBox(s: PlaybackState, fullscreen: Boolean, pip: Boolean, onExit
         if (s.phase != Phase.PLAYING) {
             Text(
                 when (s.phase) {
-                    Phase.OPENING -> "Disc wird vorbereitet …"
-                    Phase.ERROR -> "Wiedergabe fehlgeschlagen"
-                    else -> "Keine Wiedergabe"
+                    Phase.OPENING -> stringResource(R.string.player_preparing)
+                    Phase.ERROR -> stringResource(R.string.player_failed)
+                    else -> stringResource(R.string.player_idle)
                 },
                 color = Color.White,
             )
         } else if (!s.videoVisible) {
-            Text("Warte auf Bild …", color = Color.White)
+            Text(stringResource(R.string.player_waiting_video), color = Color.White)
         }
         if (fullscreen && !pip && s.phase == Phase.PLAYING) {
             if (s.inMenu) {
@@ -329,12 +334,12 @@ private fun MenuTopBar(s: PlaybackState, onExitFullscreen: () -> Unit) {
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("${s.discTitle.ifBlank { "DVD" }} · DVD-Menü", color = Color.White, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(stringResource(R.string.player_menu_overlay_title, s.discTitle.ifBlank { "DVD" }), color = Color.White, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             s.resume?.let { r ->
-                TextButton(onClick = PlaybackManager::acceptResume) { Text("Fortsetzen bei ${time(r.timeMs)}", color = Color.White) }
+                TextButton(onClick = PlaybackManager::acceptResume) { Text(stringResource(R.string.player_resume_at, time(r.timeMs)), color = Color.White) }
             }
-            IconButton(onClick = { PlaybackManager.stop() }) { Icon(Icons.Filled.Stop, "Stopp", tint = Color.White) }
-            IconButton(onClick = onExitFullscreen) { Icon(Icons.Filled.FullscreenExit, "Vollbild verlassen", tint = Color.White) }
+            IconButton(onClick = { PlaybackManager.stop() }) { Icon(Icons.Filled.Stop, stringResource(R.string.player_stop), tint = Color.White) }
+            IconButton(onClick = onExitFullscreen) { Icon(Icons.Filled.FullscreenExit, stringResource(R.string.player_exit_fullscreen), tint = Color.White) }
         }
     }
 }
@@ -359,29 +364,29 @@ private fun FullscreenOverlay(s: PlaybackState, onHide: () -> Unit, onInteract: 
                     Text(s.discTitle.ifBlank { "DVD" }, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1)
                     Text(where(s), color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall, maxLines = 1)
                 }
-                TrackIconMenu(Icons.Filled.MusicNote, "Tonspur", s.audio, s.audioId, onInteract, PlaybackManager::selectAudio)
-                TrackIconMenu(Icons.Filled.ClosedCaption, "Untertitel", s.spu, s.spuId, onInteract, PlaybackManager::selectSpu)
+                TrackIconMenu(Icons.Filled.MusicNote, stringResource(R.string.player_audio_track), s.audio, s.audioId, onInteract, PlaybackManager::selectAudio)
+                TrackIconMenu(Icons.Filled.ClosedCaption, stringResource(R.string.player_subtitles), s.spu, s.spuId, onInteract, PlaybackManager::selectSpu)
                 IconButton(onClick = { chapters = true; onInteract() }, enabled = s.chapterList.isNotEmpty()) {
-                    Icon(Icons.AutoMirrored.Filled.List, "Kapitel", tint = Color.White)
+                    Icon(Icons.AutoMirrored.Filled.List, stringResource(R.string.player_chapters), tint = Color.White)
                 }
-                IconButton(onClick = { PlaybackManager.menu(); onInteract() }) { Icon(Icons.Filled.Menu, "DVD-Menü", tint = Color.White) }
-                IconButton(onClick = { PlaybackManager.stop() }) { Icon(Icons.Filled.Stop, "Stopp", tint = Color.White) }
-                IconButton(onClick = onExitFullscreen) { Icon(Icons.Filled.FullscreenExit, "Vollbild verlassen", tint = Color.White) }
+                IconButton(onClick = { PlaybackManager.menu(); onInteract() }) { Icon(Icons.Filled.Menu, stringResource(R.string.player_dvd_menu), tint = Color.White) }
+                IconButton(onClick = { PlaybackManager.stop() }) { Icon(Icons.Filled.Stop, stringResource(R.string.player_stop), tint = Color.White) }
+                IconButton(onClick = onExitFullscreen) { Icon(Icons.Filled.FullscreenExit, stringResource(R.string.player_exit_fullscreen), tint = Color.White) }
             }
             s.resume?.let { r ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Zuletzt: ${s.resumeTitleName ?: "Titel ${r.title}"} bei ${time(r.timeMs)}", color = Color.White, modifier = Modifier.weight(1f))
-                    TextButton(onClick = PlaybackManager::acceptResume) { Text("Fortsetzen") }
-                    TextButton(onClick = PlaybackManager::dismissResume) { Text("Verwerfen") }
+                    Text(stringResource(R.string.player_last_position_short, s.resumeTitleName ?: stringResource(R.string.player_title_n, r.title), time(r.timeMs)), color = Color.White, modifier = Modifier.weight(1f))
+                    TextButton(onClick = PlaybackManager::acceptResume) { Text(stringResource(R.string.player_resume)) }
+                    TextButton(onClick = PlaybackManager::dismissResume) { Text(stringResource(R.string.player_discard)) }
                 }
             }
             Spacer(Modifier.weight(1f))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                BigButton(Icons.Filled.SkipPrevious, "Kapitel zurück") { PlaybackManager.chapter(-1); onInteract() }
-                BigButton(Icons.Filled.Replay10, "10 s zurück") { PlaybackManager.jump(-10_000); onInteract() }
-                BigButton(if (s.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, "Pause/Weiter", size = 72) { PlaybackManager.togglePause(); onInteract() }
-                BigButton(Icons.Filled.Forward30, "30 s vor") { PlaybackManager.jump(30_000); onInteract() }
-                BigButton(Icons.Filled.SkipNext, "Kapitel vor") { PlaybackManager.chapter(1); onInteract() }
+                BigButton(Icons.Filled.SkipPrevious, stringResource(R.string.player_chapter_prev)) { PlaybackManager.chapter(-1); onInteract() }
+                BigButton(Icons.Filled.Replay10, stringResource(R.string.player_back_10)) { PlaybackManager.jump(-10_000); onInteract() }
+                BigButton(if (s.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, stringResource(if (s.paused) R.string.player_play else R.string.player_pause), size = 72) { PlaybackManager.togglePause(); onInteract() }
+                BigButton(Icons.Filled.Forward30, stringResource(R.string.player_forward_30)) { PlaybackManager.jump(30_000); onInteract() }
+                BigButton(Icons.Filled.SkipNext, stringResource(R.string.player_chapter_next)) { PlaybackManager.chapter(1); onInteract() }
             }
             Spacer(Modifier.weight(1f))
             SeekBar(s, light = true, onInteract = onInteract)
@@ -436,9 +441,9 @@ private fun InlineControls(s: PlaybackState, onFullscreen: () -> Unit) {
     s.resume?.let { r ->
         Card(Modifier.fillMaxWidth()) {
             Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Zuletzt: ${s.resumeTitleName ?: "Titel ${r.title}"}, Kapitel ${r.chapter + 1}, bei ${time(r.timeMs)}", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                TextButton(onClick = PlaybackManager::acceptResume) { Text("Fortsetzen") }
-                TextButton(onClick = PlaybackManager::dismissResume) { Text("Verwerfen") }
+                Text(stringResource(R.string.player_last_position, s.resumeTitleName ?: stringResource(R.string.player_title_n, r.title), r.chapter + 1, time(r.timeMs)), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                TextButton(onClick = PlaybackManager::acceptResume) { Text(stringResource(R.string.player_resume)) }
+                TextButton(onClick = PlaybackManager::dismissResume) { Text(stringResource(R.string.player_discard)) }
             }
         }
     }
@@ -446,67 +451,67 @@ private fun InlineControls(s: PlaybackState, onFullscreen: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(s.discTitle.ifBlank { "DVD" }, style = MaterialTheme.typography.titleSmall)
-            Text(where(s) + if (s.paused) " · pausiert" else "", style = MaterialTheme.typography.bodySmall)
+            Text(where(s) + if (s.paused) stringResource(R.string.player_paused_suffix) else "", style = MaterialTheme.typography.bodySmall)
         }
-        IconButton(onClick = { PlaybackManager.stop() }) { Icon(Icons.Filled.Stop, contentDescription = "Stopp") }
-        IconButton(onClick = onFullscreen) { Icon(Icons.Filled.Fullscreen, contentDescription = "Vollbild") }
+        IconButton(onClick = { PlaybackManager.stop() }) { Icon(Icons.Filled.Stop, contentDescription = stringResource(R.string.player_stop)) }
+        IconButton(onClick = onFullscreen) { Icon(Icons.Filled.Fullscreen, contentDescription = stringResource(R.string.player_fullscreen)) }
     }
 
     SeekBar(s, light = false)
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-        Pad(Icons.Filled.SkipPrevious, "Kapitel zurück") { PlaybackManager.chapter(-1) }
-        Pad(Icons.Filled.Replay10, "10 s zurück", enabled = !s.inMenu) { PlaybackManager.jump(-10_000) }
-        Pad(if (s.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, "Pause/Weiter") { PlaybackManager.togglePause() }
-        Pad(Icons.Filled.Forward30, "30 s vor", enabled = !s.inMenu) { PlaybackManager.jump(30_000) }
-        Pad(Icons.Filled.SkipNext, "Kapitel vor") { PlaybackManager.chapter(1) }
+        Pad(Icons.Filled.SkipPrevious, stringResource(R.string.player_chapter_prev)) { PlaybackManager.chapter(-1) }
+        Pad(Icons.Filled.Replay10, stringResource(R.string.player_back_10), enabled = !s.inMenu) { PlaybackManager.jump(-10_000) }
+        Pad(if (s.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, stringResource(if (s.paused) R.string.player_play else R.string.player_pause)) { PlaybackManager.togglePause() }
+        Pad(Icons.Filled.Forward30, stringResource(R.string.player_forward_30), enabled = !s.inMenu) { PlaybackManager.jump(30_000) }
+        Pad(Icons.Filled.SkipNext, stringResource(R.string.player_chapter_next)) { PlaybackManager.chapter(1) }
     }
 
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedButton(onClick = { PlaybackManager.menu() }) {
             Icon(Icons.Filled.Menu, contentDescription = null)
-            Text(" Menü")
+            Text(" " + stringResource(R.string.player_menu))
         }
         OutlinedButton(onClick = { chapters = true }, enabled = s.chapterList.isNotEmpty() && !s.inMenu) {
             Icon(Icons.AutoMirrored.Filled.List, contentDescription = null)
-            Text(" Kapitel")
+            Text(" " + stringResource(R.string.player_chapters))
         }
-        TrackMenu("Ton", s.audio, s.audioId, PlaybackManager::selectAudio)
-        TrackMenu("Untertitel", s.spu, s.spuId, PlaybackManager::selectSpu)
-        TrackMenu("Titel", s.titles.mapIndexed { i, n -> Track(i.toString(), n) }, s.title.toString()) { PlaybackManager.selectTitle(it.toInt()) }
+        TrackMenu(stringResource(R.string.player_audio), s.audio, s.audioId, PlaybackManager::selectAudio)
+        TrackMenu(stringResource(R.string.player_subtitles), s.spu, s.spuId, PlaybackManager::selectSpu)
+        TrackMenu(stringResource(R.string.player_title), s.titles.mapIndexed { i, n -> Track(i.toString(), n) }, s.title.toString()) { PlaybackManager.selectTitle(it.toInt()) }
     }
 
     // D-pad for DVD menus (dvdnav button select/activate); open by default while in a menu.
     if (s.inMenu || dpad) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Pad(Icons.Filled.KeyboardArrowUp, "Hoch") { PlaybackManager.navigate(MediaPlayer.Navigate.Up, "Hoch") }
+                Pad(Icons.Filled.KeyboardArrowUp, stringResource(R.string.player_nav_up)) { PlaybackManager.navigate(MediaPlayer.Navigate.Up, "Hoch") }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Pad(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Links") { PlaybackManager.navigate(MediaPlayer.Navigate.Left, "Links") }
-                    FilledTonalButton(onClick = { PlaybackManager.navigate(MediaPlayer.Navigate.Activate, "OK") }, modifier = Modifier.padding(4.dp)) { Text("OK") }
-                    Pad(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Rechts") { PlaybackManager.navigate(MediaPlayer.Navigate.Right, "Rechts") }
+                    Pad(Icons.AutoMirrored.Filled.KeyboardArrowLeft, stringResource(R.string.player_nav_left)) { PlaybackManager.navigate(MediaPlayer.Navigate.Left, "Links") }
+                    FilledTonalButton(onClick = { PlaybackManager.navigate(MediaPlayer.Navigate.Activate, "OK") }, modifier = Modifier.padding(4.dp)) { Text(stringResource(R.string.action_ok)) }
+                    Pad(Icons.AutoMirrored.Filled.KeyboardArrowRight, stringResource(R.string.player_nav_right)) { PlaybackManager.navigate(MediaPlayer.Navigate.Right, "Rechts") }
                 }
-                Pad(Icons.Filled.KeyboardArrowDown, "Runter") { PlaybackManager.navigate(MediaPlayer.Navigate.Down, "Runter") }
+                Pad(Icons.Filled.KeyboardArrowDown, stringResource(R.string.player_nav_down)) { PlaybackManager.navigate(MediaPlayer.Navigate.Down, "Runter") }
             }
         }
     }
     if (!s.inMenu) {
-        TextButton(onClick = { dpad = !dpad }) { Text(if (dpad) "Steuerkreuz ausblenden" else "Steuerkreuz einblenden (Knöpfe im Film)") }
+        TextButton(onClick = { dpad = !dpad }) { Text(if (dpad) stringResource(R.string.player_dpad_hide) else stringResource(R.string.player_dpad_show)) }
     }
 
-    s.videoSize?.let { Text("Video $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    s.videoSize?.let { Text(stringResource(R.string.player_video_size, it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     s.stats?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     // Phase 6.3: a scratched disc plays on with gaps rather than stopping. Say so, otherwise the
     // stutter looks like a bug in the player instead of a mark on the disc.
     if (s.lostSectors > 0) {
         Text(
-            "${s.lostSectors} Sektoren waren nicht lesbar (Kratzer?) – an diesen Stellen stockt Bild oder Ton.",
+            stringResource(R.string.player_lost_sectors, s.lostSectors),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
         )
     }
     Text(
-        "Tipp: Handy quer drehen = Vollbild. Tasten: Pfeile/OK im Menü, ←/→ springen, Leertaste Pause, M Menü.",
+        stringResource(R.string.player_tip),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -518,15 +523,15 @@ private fun InlineControls(s: PlaybackState, onFullscreen: () -> Unit) {
 private fun ChapterDialog(s: PlaybackState, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Schließen") } },
-        title = { Text("Kapitel – ${s.titles.getOrNull(s.title) ?: "Titel ${s.title}"}") },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) } },
+        title = { Text(stringResource(R.string.player_chapter_dialog_title, s.titles.getOrNull(s.title) ?: stringResource(R.string.player_title_n, s.title))) },
         text = {
             LazyColumn {
                 items(s.chapterList, key = ChapterInfo::index) { c ->
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .clickable {
+                            .selectable(selected = c.index == s.chapter, role = Role.Button) {
                                 PlaybackManager.setChapter(c.index)
                                 onDismiss()
                             }
@@ -572,33 +577,33 @@ private fun SourcePicker(s: PlaybackState, drive: DriveState, isoOpen: Boolean, 
     val connected = drive as? DriveState.Connected
     val discReady = connected?.status?.let { it.ready && it.medium == Medium.PRESENT } == true
     val driveHint = when {
-        connected == null -> "Kein Laufwerk verbunden"
-        connected.busy != null -> "Laufwerk beschäftigt: ${connected.busy}"
-        !discReady -> "Keine Disc bereit"
-        else -> connected.listing?.title?.let { "„$it“" } ?: "Disc bereit"
+        connected == null -> stringResource(R.string.player_src_no_drive)
+        connected.busy != null -> stringResource(R.string.player_src_busy, connected.busy)
+        !discReady -> stringResource(R.string.player_src_no_disc)
+        else -> connected.listing?.title?.let { "„$it“" } ?: stringResource(R.string.player_src_disc_ready)
     }
-    Text("Quelle", style = MaterialTheme.typography.titleSmall)
+    Text(stringResource(R.string.burn_row_source), style = MaterialTheme.typography.titleSmall)
     Button(
         onClick = { play(PlaybackSource.DRIVE, null) },
         enabled = discReady && connected.busy == null,
         modifier = Modifier.fillMaxWidth(),
-    ) { Text("Disc im Laufwerk abspielen") }
+    ) { Text(stringResource(R.string.player_play_disc)) }
     val main = connected?.analysis?.let { a -> a.titles.firstOrNull { it.number == a.mainTitle } }
     if (main != null && discReady) {
         OutlinedButton(
             onClick = { SLog.i(TAG, "Knopf: Haupttitel ${main.number} direkt"); play(PlaybackSource.DRIVE, main.number) },
             enabled = connected.busy == null,
             modifier = Modifier.fillMaxWidth(),
-        ) { Text("Haupttitel direkt (Titel ${main.number}, ${formatDuration(main.durationMs)})") }
+        ) { Text(stringResource(R.string.player_play_main_title, main.number, formatDuration(main.durationMs))) }
     }
     Text(driveHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     FilledTonalButton(
         onClick = { play(PlaybackSource.ISO, null) },
         enabled = isoOpen,
         modifier = Modifier.fillMaxWidth(),
-    ) { Text("ISO-Datei abspielen") }
+    ) { Text(stringResource(R.string.player_play_iso)) }
     Text(
-        if (isoOpen) "„$isoLabel“" else "Keine ISO-Datei offen (Laufwerk-Tab → Menü → ISO-Datei öffnen)",
+        if (isoOpen) "„$isoLabel“" else stringResource(R.string.player_no_iso_hint),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -613,12 +618,12 @@ private fun LanguageSettings() {
     var menu by remember { mutableStateOf(prefs.menuLanguage) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Bevorzugte Sprachen", style = MaterialTheme.typography.titleSmall)
-            LanguageRow("Ton", audio) { audio = it; prefs.audioLanguage = it }
-            LanguageRow("Untertitel", sub) { sub = it; prefs.subtitleLanguage = it }
-            LanguageRow("Menüs", menu) { menu = it; prefs.menuLanguage = it }
+            Text(stringResource(R.string.player_pref_languages), style = MaterialTheme.typography.titleSmall)
+            LanguageRow(stringResource(R.string.player_audio), audio) { audio = it; prefs.audioLanguage = it }
+            LanguageRow(stringResource(R.string.player_subtitles), sub) { sub = it; prefs.subtitleLanguage = it }
+            LanguageRow(stringResource(R.string.player_menus), menu) { menu = it; prefs.menuLanguage = it }
             Text(
-                "Gilt ab dem nächsten Start. Die DVD entscheidet, ob sie die Sprache hat; Untertitel zeigt sie oft erst, wenn sie im Disc-Menü eingeschaltet werden.",
+                stringResource(R.string.player_pref_languages_hint),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -632,13 +637,17 @@ private fun LanguageRow(label: String, code: String, onSelect: (String) -> Unit)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, modifier = Modifier.width(96.dp), style = MaterialTheme.typography.bodyMedium)
         Box {
-            OutlinedButton(onClick = { open = true }) { Text(LANGUAGES.firstOrNull { it.code == code }?.label ?: code) }
+            OutlinedButton(onClick = { open = true }) { Text(LANGUAGES.firstOrNull { it.code == code }?.let { stringResource(it.label) } ?: code) }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                 LANGUAGES.forEach { l ->
-                    DropdownMenuItem(text = { Text((if (l.code == code) "● " else "") + l.label) }, onClick = {
-                        open = false
-                        onSelect(l.code)
-                    })
+                    DropdownMenuItem(
+                        text = { Text(stringResource(l.label)) },
+                        leadingIcon = { RadioButton(selected = l.code == code, onClick = null) },
+                        onClick = {
+                            open = false
+                            onSelect(l.code)
+                        },
+                    )
                 }
             }
         }
@@ -655,7 +664,7 @@ private fun TrackMenu(label: String, tracks: List<Track>, selected: String, onSe
     var open by remember { mutableStateOf(false) }
     Box {
         OutlinedButton(onClick = { open = true }, enabled = tracks.size > 1) {
-            Text("$label: ${tracks.firstOrNull { it.id == selected }?.name?.take(16) ?: "–"}", maxLines = 1)
+            Text(stringResource(R.string.label_value, label, tracks.firstOrNull { it.id == selected }?.name?.take(16) ?: "–"), maxLines = 1)
         }
         TrackDropdown(open, tracks, selected, { open = false }, onSelect)
     }
@@ -675,7 +684,8 @@ private fun TrackDropdown(open: Boolean, tracks: List<Track>, selected: String, 
     DropdownMenu(expanded = open, onDismissRequest = onDismiss) {
         tracks.forEach { t ->
             DropdownMenuItem(
-                text = { Text((if (t.id == selected) "● " else "") + t.name) },
+                text = { Text(t.name) },
+                leadingIcon = { RadioButton(selected = t.id == selected, onClick = null) },
                 onClick = {
                     onDismiss()
                     onSelect(t.id)
@@ -685,12 +695,13 @@ private fun TrackDropdown(open: Boolean, tracks: List<Track>, selected: String, 
     }
 }
 
+@Composable
 private fun where(s: PlaybackState): String =
     if (s.inMenu) {
-        "DVD-Menü"
+        stringResource(R.string.player_dvd_menu)
     } else {
-        (s.titles.getOrNull(s.title) ?: "Titel ${s.title}") +
-            (if (s.chapters > 0) " · Kapitel ${s.chapter + 1}/${s.chapters}" else "") +
+        (s.titles.getOrNull(s.title) ?: stringResource(R.string.player_title_n, s.title)) +
+            (if (s.chapters > 0) stringResource(R.string.player_where_chapter, s.chapter + 1, s.chapters) else "") +
             " · ${time(s.timeMs)} / ${time(s.lengthMs)}"
     }
 
