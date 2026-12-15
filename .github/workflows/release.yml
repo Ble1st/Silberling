@@ -26,16 +26,18 @@ jobs:
       - name: Keystore aus Secrets bereitstellen
         env:
           KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+
         run: |
           mkdir -p "$HOME/.release-keys" && chmod 700 "$HOME/.release-keys"
           base64 -d <<< "$KEYSTORE_BASE64" > "$HOME/.release-keys/release.jks"
           chmod 600 "$HOME/.release-keys/release.jks"
           printf 'SILBERLING_KEYSTORE_PATH=%s\nSILBERLING_KEYSTORE_PASSWORD=%s\nSILBERLING_KEY_ALIAS=%s\nSILBERLING_KEY_PASSWORD=%s\n' \
-            "$HOME/.release-keys/release.jks" \
-            "${{ secrets.RELEASE_STORE_PASSWORD }}" \
-            "${{ secrets.RELEASE_KEY_ALIAS }}" \
-            "${{ secrets.RELEASE_KEY_PASSWORD }}" \
+            "$HOME/.release-keys/release.jks" "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" \
             > app/keystore.properties
+
           chmod 600 app/keystore.properties
 
       - name: Release bauen
