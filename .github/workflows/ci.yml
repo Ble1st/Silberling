@@ -32,6 +32,11 @@ jobs:
           IST=$(sha256sum -- "$JAR" | cut -d' ' -f1)
           [ "$IST" = "$ERWARTET" ] || { echo "Wrapper weicht ab ($IST != $ERWARTET)" >&2; exit 1; }
 
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: cargo-ndk installieren
+        run: cargo install --locked cargo-ndk
+
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Gradle-Pflichtlauf
