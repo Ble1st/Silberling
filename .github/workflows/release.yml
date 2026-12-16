@@ -40,11 +40,38 @@ jobs:
 
           chmod 600 app/keystore.properties
 
+      - name: Lint-Vital-Pruefung
+        run: ./gradlew --no-daemon :app:lintVitalRelease
+
       - name: Release bauen
         run: ./gradlew --no-daemon :app:assembleRelease
+
+      - name: Signatur pruefen
+        run: |
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          for APK in app/build/outputs/apk/release/*.apk; do
+            "$APKSIGNER" verify --print-certs "$APK" | head -2
+          done
+
+      - name: Mapping und Checksummen bereitstellen
+        run: |
+          cd app/build/outputs/apk/release
+          sha256sum -- *.apk > SHA256SUMS
+          cat SHA256SUMS
+          MAP="../../../mapping/release/mapping.txt"
+          [ -f "$MAP" ] && cp "$MAP" . || echo "kein Mapping (Minimierung deaktiviert)"
 
       - uses: actions/upload-artifact@v4
         with:
           name: apk-release
-          path: app/build/outputs/apk/release/*.apk
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/release/SHA256SUMS
           if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mapping-release
+          path: app/build/outputs/apk/release/mapping.txt
+          if-no-files-found: warn
+          retention-days: 90

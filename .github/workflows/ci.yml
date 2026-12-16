@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main, devel]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pruefung:
+    name: Build, Unit-Tests und Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Gradle-Wrapper pruefen
+        run: |
+          JAR="gradle/wrapper/gradle-wrapper.jar"
+          ERWARTET=$(tr -d ' \n\r' < "$JAR.sha256")
+          IST=$(sha256sum -- "$JAR" | cut -d' ' -f1)
+          [ "$IST" = "$ERWARTET" ] || { echo "Wrapper weicht ab ($IST != $ERWARTET)" >&2; exit 1; }
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Gradle-Pflichtlauf
+        run: ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug
+
+      - name: Testberichte sichern
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testberichte
+          path: |
+            **/build/test-results/
+            **/build/reports/tests/
+          retention-days: 14
+          if-no-files-found: warn
