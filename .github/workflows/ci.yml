@@ -34,6 +34,9 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - name: Android-Rust-Targets installieren
+        run: rustup target add aarch64-linux-android x86_64-linux-android
+
       - name: cargo-ndk installieren
         run: cargo install --locked cargo-ndk
 
