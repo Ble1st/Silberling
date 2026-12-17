@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -36,6 +37,8 @@ import de.ble1st.silberling.ui.drive.DriveScreen
 import de.ble1st.silberling.ui.files.FilesScreen
 import de.ble1st.silberling.ui.logs.LogsScreen
 import de.ble1st.silberling.ui.player.PlayerScreen
+import de.ble1st.silberling.ui.settings.LizenzScreen
+import de.ble1st.silberling.ui.settings.SettingsScreen
 
 private enum class Destination(val route: String, @param:StringRes val label: Int, val icon: ImageVector) {
     DRIVE("drive", R.string.nav_drive, Icons.Filled.Album),
@@ -43,7 +46,11 @@ private enum class Destination(val route: String, @param:StringRes val label: In
     FILES("files", R.string.nav_files, Icons.Filled.FolderOpen),
     BURN("burn", R.string.nav_burn, Icons.Filled.LocalFireDepartment),
     LOGS("logs", R.string.nav_logs, Icons.AutoMirrored.Filled.Article),
+    SETTINGS("settings", R.string.nav_settings, Icons.Filled.Settings),
 }
+
+/** Route des Lizenzbildschirms (kein Tab, sondern Unterziel von SETTINGS). */
+private const val ROUTE_LIZENZEN = "lizenzen"
 
 @Composable
 fun AppScaffold() {
@@ -101,6 +108,10 @@ fun AppScaffold() {
             composable(Destination.FILES.route) { FilesScreen() }
             composable(Destination.BURN.route) { BurnScreen() }
             composable(Destination.LOGS.route) { LogsScreen() }
+            composable(Destination.SETTINGS.route) {
+                SettingsScreen(onOpenLizenzen = { navController.navigate(ROUTE_LIZENZEN) })
+            }
+            composable(ROUTE_LIZENZEN) { LizenzScreen(onBack = { navController.popBackStack() }) }
         }
     }
 }

@@ -205,3 +205,24 @@ dependencies {
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 }
+
+// Lizenzen: LICENSE und THIRD-PARTY-NOTICES.md aus dem Repo-Wurzelverzeichnis als
+// App-Assets bereitstellen (eine einzige Quelle im Repo); der Lizenzbildschirm
+// unter Einstellungen zeigt sie an.
+val lizenzVerzeichnis = layout.buildDirectory.dir("generated/lizenzen")
+val kopiereLizenzen = tasks.register<Copy>("kopiereLizenzen") {
+    from(rootProject.rootDir) {
+        include("LICENSE", "THIRD-PARTY-NOTICES.md")
+    }
+    into(lizenzVerzeichnis)
+}
+
+android {
+    sourceSets.getByName("main") {
+        assets.srcDir(lizenzVerzeichnis.get())
+    }
+}
+
+tasks.named("preBuild") {
+    dependsOn(kopiereLizenzen)
+}
